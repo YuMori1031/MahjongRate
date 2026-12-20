@@ -405,7 +405,7 @@
 			repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 12.8.0;
+				minimumVersion = 12.19.3;
 			};
 		};
 		ACDF90092F3139480019DC6C /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
