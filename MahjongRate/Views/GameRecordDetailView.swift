@@ -130,11 +130,7 @@ struct GameRecordDetailView: View {
                     EditRecordSheet(
                         record: liveRecord,
                         canEdit: isAdmin,
-                        onSave: { title, desc in
-                            Task {
-                                try await updateRecord(title: title, description: desc)
-                            }
-                        }
+                        onSave: updateRecord
                     )
                 }
             }
@@ -468,11 +464,14 @@ struct GameRecordDetailView: View {
         return true
     }
 
+    private enum RecordUpdateError: Error { case notEditable }
+
     /// 記録情報を更新する
     @MainActor
     private func updateRecord(title: String, description: String?) async throws {
-        guard isAdmin else { return }
-        guard let recordID = liveRecord.id else { return }
+        guard isAdmin, let recordID = liveRecord.id else {
+            throw RecordUpdateError.notEditable
+        }
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDesc = description?
@@ -796,7 +795,7 @@ private struct EditRecordSheet: View {
     /// 編集可否
     let canEdit: Bool
     /// 保存処理を呼び出すクロージャ
-    let onSave: (_ title: String, _ description: String?) -> Void
+    let onSave: (_ title: String, _ description: String?) async throws -> Void
 
     /// 画面を閉じるための環境値
     @Environment(\.dismiss) private var dismiss
@@ -807,6 +806,7 @@ private struct EditRecordSheet: View {
     @State private var descriptionText: String
     /// 保存処理中フラグ
     @State private var isSaving: Bool = false
+    @State private var showPendingAlert = false
     /// エラーメッセージ
     @State private var errorMessage: String? = nil
 
@@ -814,7 +814,7 @@ private struct EditRecordSheet: View {
     init(
         record: GameRecord,
         canEdit: Bool,
-        onSave: @escaping (_ title: String, _ description: String?) -> Void
+        onSave: @escaping (_ title: String, _ description: String?) async throws -> Void
     ) {
         self.record = record
         self.canEdit = canEdit
@@ -904,12 +904,24 @@ private struct EditRecordSheet: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 24)
+        .interactiveDismissDisabled(isSaving)
+        .alert("保存結果を待たずに閉じますか？", isPresented: $showPendingAlert) {
+            Button("待つ", role: .cancel) {}
+            Button("閉じる") { dismiss() }
+        } message: {
+            Text("閉じても保存処理は続きます。通信が回復した後に結果を確認してください。")
+        }
         .navigationTitle("記録を編集")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("キャンセル") { dismiss() }
-                    .disabled(isSaving)
+                Button(isSaving ? "閉じる" : "キャンセル") {
+                    if isSaving {
+                        showPendingAlert = true
+                    } else {
+                        dismiss()
+                    }
+                }
             }
         }
     }
@@ -925,9 +937,16 @@ private struct EditRecordSheet: View {
         let trimmedDesc = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let desc: String? = trimmedDesc.isEmpty ? nil : trimmedDesc
 
-        onSave(trimmedTitle, desc)
-        dismiss()
-        isSaving = false
+        Task { @MainActor in
+            defer { isSaving = false }
+            do {
+                try await onSave(trimmedTitle, desc)
+                dismiss()
+            } catch {
+                showPendingAlert = false
+                errorMessage = "保存できませんでした。通信状況と編集権限を確認して、もう一度お試しください。"
+            }
+        }
     }
 }
 
