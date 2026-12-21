@@ -571,3 +571,49 @@ final class FirestoreStorage {
             .delete()
     }
 }
+
+extension FirestoreStorage {
+    /// 統計画面を開いたときに、この記録の成績だけを日付順に集計する。
+    func fetchPlayerStatistics(for recordID: String) async throws -> [PlayerStatistics] {
+        let record = db.collection("gameRecords").document(recordID)
+        let players = try await record.collection("players").getDocuments()
+        var names: [String: String] = [:]
+        for doc in players.documents {
+            names[doc.documentID] = try doc.data(as: Player.self).name
+        }
+        let results = try await record.collection("gameResults").order(by: "date").getDocuments()
+        var stats: [String: PlayerStatistics] = [:]
+        for doc in results.documents {
+            try Task.checkCancellation()
+            let result = try doc.data(as: GameResult.self)
+            let rounds = try await doc.reference.collection("gameRounds").getDocuments()
+            // 対局単位で読み込み、全局の通信が直列になるのを避ける。
+            let scores = try await withThrowingTaskGroup(of: QuerySnapshot.self) { group in
+                for round in rounds.documents {
+                    let ref = round.reference.collection("scores")
+                    group.addTask {
+                        try Task.checkCancellation()
+                        return try await ref.getDocuments()
+                    }
+                }
+                var values: [[Score]] = []
+                for try await snap in group {
+                    let scores = try snap.documents.map { document in
+                        // 更新日時のない記録も集計対象にする。
+                        var data = document.data()
+                        if data["updatedAt"] == nil { data["updatedAt"] = NSNull() }
+                        return try Firestore.Decoder().decode(Score.self, from: data, in: document.reference)
+                    }
+                    values.append(scores)
+                }
+                return values
+            }
+            PlayerStatistics.append(result, rounds: scores, names: names, to: &stats)
+        }
+        return stats.values.sorted {
+            if $0.total != $1.total { return $0.total > $1.total }
+            if $0.name != $1.name { return $0.name < $1.name }
+            return $0.id < $1.id
+        }
+    }
+}

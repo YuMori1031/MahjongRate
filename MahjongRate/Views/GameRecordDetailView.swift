@@ -145,6 +145,16 @@ struct GameRecordDetailView: View {
 
             sessionLinkSection
 
+            if let id = liveRecord.id ?? record.id {
+                Section("統計") {
+                    NavigationLink {
+                        PlayerStatisticsView(recordID: id)
+                    } label: {
+                        Label("プレイヤーの統計を見る", systemImage: "chart.xyaxis.line")
+                    }
+                }
+            }
+
             playerLinkSection
 
             memberManagementLinkSection
@@ -332,7 +342,7 @@ struct GameRecordDetailView: View {
                         Text(inviteCode)
                             .font(.caption2)
                             .monospaced()
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.white)
                     }
                     .padding(.vertical, 8)
                 }
@@ -380,7 +390,7 @@ struct GameRecordDetailView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("プレイヤー一覧を見る")
-                            .foregroundColor(.black)
+                            .foregroundStyle(Color.primary)
                         Text("登録済み \(playerCount) 人")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -398,7 +408,7 @@ struct GameRecordDetailView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("参加メンバー一覧を見る")
-                        .foregroundColor(.black)
+                        .foregroundStyle(Color.primary)
                     Text("参加中: \(liveRecord.memberIDs.count) 人")
                         .font(.caption)
                         .foregroundColor(.secondary)

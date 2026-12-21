@@ -48,3 +48,13 @@ struct GameResult: Identifiable, Codable {
         self.updatedAt = updatedAt
     }
 }
+
+extension GameResult {
+    /// 対局ごとに合計点を千点単位に丸めてから収支を計算する。
+    func balance(for playedScores: [Score]) -> Double {
+        let points = playedScores.reduce(0) { $0 + $1.points * 100 }
+        let remainder = points % 1000
+        let rounded = points - remainder + (remainder >= 500 ? 1000 : 0)
+        return Double(rounded - basePoints * playedScores.count) * (rate / 1000)
+    }
+}

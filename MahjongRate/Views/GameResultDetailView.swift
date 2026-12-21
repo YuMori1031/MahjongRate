@@ -135,21 +135,7 @@ struct GameResultDetailView: View {
                 return sc.isResting ? nil : sc
             }
 
-            let playedCount = playedScores.count
-            guard playedCount > 0 else {
-                results[pid] = 0.0
-                continue
-            }
-
-            let totalActualPoints = playedScores.reduce(0) { sum, sc in
-                sum + (sc.points * 100)
-            }
-
-            let roundedTotal = roundToNearestThousand(totalActualPoints)
-            let baseTotal = liveResult.basePoints * playedCount
-            let diff = roundedTotal - baseTotal
-            let rateFactor = liveResult.rate / 1000.0
-            results[pid] = Double(diff) * rateFactor
+            results[pid] = liveResult.balance(for: playedScores)
         }
 
         return results
@@ -585,13 +571,6 @@ struct GameResultDetailView: View {
         if points > 0 { return .blue }
         if points < 0 { return .red }
         return .primary
-    }
-
-    /// 点数を1000点単位に丸める
-    private func roundToNearestThousand(_ score: Int) -> Int {
-        let remainder = score % 1000
-        if remainder >= 500 { return score + (1000 - remainder) }
-        return score - remainder
     }
 
     /// Firestore の購読を開始する

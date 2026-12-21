@@ -114,11 +114,14 @@ struct ScoreSheetView: View {
 
     /// プレイヤーごとの入力行を作る
     private func playerRow(player: Player, pid: String) -> some View {
-        let scoreBinding = Binding<Int>(
+        let scoreBinding = Binding<String>(
             get: {
-                abs(scores.first(where: { $0.playerID == pid })?.points ?? 0)
+                let value = scores.first(where: { $0.playerID == pid })?.points.magnitude ?? 0
+                return value == 0 ? "" : String(value)
             },
-            set: { newValue in
+            set: { text in
+                guard let newValue = Int(text.isEmpty ? "0" : text),
+                      (0...Int.max / 100).contains(newValue) else { return }
                 if let idx = scores.firstIndex(where: { $0.playerID == pid }) {
                     let plus = signSelection[pid] ?? true
                     scores[idx].points = plus ? newValue : -newValue
@@ -157,7 +160,8 @@ struct ScoreSheetView: View {
                 .frame(width: 90)
 
                 HStack(spacing: 6) {
-                    TextField("スコア", value: scoreBinding, formatter: NumberFormatter())
+                    TextField("0", text: scoreBinding)
+                        .accessibilityLabel("\(player.name)のスコア（百点単位）")
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
                         .focused($focusedField, equals: pid)
