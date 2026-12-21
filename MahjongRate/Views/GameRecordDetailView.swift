@@ -377,7 +377,7 @@ struct GameRecordDetailView: View {
             Button {
                 isShowingMemberManagementSheet = true
             } label: {
-                menuLabel("参加メンバー", icon: "person.3.fill",
+                menuLabel("参加メンバー", icon: "person.2.fill",
                           detail: "参加中: \(liveRecord.memberIDs.count)人", opensSheet: true)
             }
         }

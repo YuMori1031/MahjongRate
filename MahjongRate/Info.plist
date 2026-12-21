@@ -5,7 +5,7 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIImageName</key>
-		<string>PeacockLaunchLogo</string>
+		<string>LaunchPeacock</string>
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
