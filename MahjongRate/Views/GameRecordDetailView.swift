@@ -377,6 +377,7 @@ struct GameRecordDetailView: View {
         }
     }
 
+    // プレイヤーと参加メンバーのリンクは背景に合わせて文字色が切り替わるよう primary を使う。
     /// プレイヤー一覧へのリンク
     private var playerLinkSection: some View {
         Section(header: Text("プレイヤー")) {

@@ -130,6 +130,7 @@ struct GameResultDetailView: View {
         for p in players {
             guard let pid = p.id else { continue }
 
+            // 休みを0点として含めると、その局の基準点まで収支から引かれてしまう。
             let playedScores: [Score] = roundsForDisplay.compactMap { rd in
                 guard let sc = rd.scores.first(where: { $0.playerID == pid }) else { return nil }
                 return sc.isResting ? nil : sc

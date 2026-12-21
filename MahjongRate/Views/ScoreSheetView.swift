@@ -114,12 +114,15 @@ struct ScoreSheetView: View {
 
     /// プレイヤーごとの入力行を作る
     private func playerRow(player: Player, pid: String) -> some View {
+        // 初期値の0はプレースホルダーで見せ、最初の数字をそのまま入力できるようにする。
+        // 全桁を消したら保存値は0に戻す。符号は入力欄とは別に選択する。
         let scoreBinding = Binding<String>(
             get: {
                 let value = scores.first(where: { $0.playerID == pid })?.points.magnitude ?? 0
                 return value == 0 ? "" : String(value)
             },
             set: { text in
+                // 百点単位の入力値を実点数に戻す際、100倍しても Int に収まる範囲に限る。
                 guard let newValue = Int(text.isEmpty ? "0" : text),
                       (0...Int.max / 100).contains(newValue) else { return }
                 if let idx = scores.firstIndex(where: { $0.playerID == pid }) {

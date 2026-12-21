@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 
+/// 記録全体を一度に取得し、プレイヤーを切り替えるときは再通信せず手元の集計を表示する。
 struct PlayerStatisticsView: View {
     let recordID: String
     @State private var players: [PlayerStatistics] = []
@@ -106,6 +107,7 @@ struct PlayerStatisticsView: View {
             }
         }
         .chartXAxis {
+            // 参加順は1始まり。対局数を5で割って切り上げ、横軸の目盛りを最大5個に抑える。
             AxisMarks(values: Array(stride(from: 1, through: player.history.count,
                                           by: max(1, (player.history.count + 4) / 5))))
         }
@@ -115,6 +117,7 @@ struct PlayerStatisticsView: View {
     }
 
     private func distribution(_ player: PlayerStatistics) -> some View {
+        // 4位までは該当局がなくても表示し、5位以下の記録があればその順位まで広げる。
         Chart(1...max(4, player.ranks.keys.max() ?? 1), id: \.self) { rank in
             let count = player.ranks[rank, default: 0]
             BarMark(x: .value("順位", "\(rank)位"), y: .value("局数", count))
@@ -130,6 +133,7 @@ struct PlayerStatisticsView: View {
 
     @MainActor
     private func load(showProgress: Bool = true) async {
+        // 引っ張って更新するときは、操作中のリストが消えないよう全画面の進捗表示を省く。
         loading = showProgress
         defer { loading = false }
         do {
