@@ -26,8 +26,12 @@ struct ScoreSheetView: View {
     /// 画面を閉じるための環境値
     @Environment(\.dismiss) private var dismiss
 
+    private static let maxInput = Int.max / 100
+
     /// 入力中のスコア
     @State private var scores: [Score] = []
+    // 変換できない入力も表示に残し、修正前に直前の有効値を保存するのを防ぐ。
+    @State private var invalidInputs: [String: String] = [:]
     /// 符号選択の状態
     @State private var signSelection: [String: Bool] = [:]
     /// 休みの状態
@@ -118,13 +122,18 @@ struct ScoreSheetView: View {
         // 全桁を消したら保存値は0に戻す。符号は入力欄とは別に選択する。
         let scoreBinding = Binding<String>(
             get: {
+                if let text = invalidInputs[pid] { return text }
                 let value = scores.first(where: { $0.playerID == pid })?.points.magnitude ?? 0
                 return value == 0 ? "" : String(value)
             },
             set: { text in
-                // 百点単位の入力値を実点数に戻す際、100倍しても Int に収まる範囲に限る。
+                // 百点単位で入力できる範囲は従来と同じ。
                 guard let newValue = Int(text.isEmpty ? "0" : text),
-                      (0...Int.max / 100).contains(newValue) else { return }
+                      (0...Self.maxInput).contains(newValue) else {
+                    invalidInputs[pid] = text
+                    return
+                }
+                invalidInputs[pid] = nil
                 if let idx = scores.firstIndex(where: { $0.playerID == pid }) {
                     let plus = signSelection[pid] ?? true
                     scores[idx].points = plus ? newValue : -newValue
@@ -290,6 +299,13 @@ struct ScoreSheetView: View {
     /// スコアを保存する
     private func save() async {
         guard let resultDocID = result.id else { return }
+
+        // 局を作成する前に全員分を確認する。既存データがInt.minの場合も絶対値に変換できない。
+        guard invalidInputs.isEmpty, scores.allSatisfy({ $0.points.magnitude <= UInt(Self.maxInput) }) else {
+            alertMessage = "点数欄には0〜\(Self.maxInput)の数字を入力し、符号は＋／−で選択してください。"
+            showAlert = true
+            return
+        }
 
         guard !isPreview else {
             onSaved()

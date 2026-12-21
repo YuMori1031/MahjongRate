@@ -54,10 +54,13 @@ extension GameResult {
     /// 1人分の参加局だけを渡す。保存値は百点単位、基準点は1局あたりの実点数。
     /// 対局ごとに合計点を千点単位に丸めてから収支を計算する。
     func balance(for playedScores: [Score]) -> Double {
-        let points = playedScores.reduce(0) { $0 + $1.points * 100 }
-        // 従来の計算に合わせ、負の合計点は千点未満をゼロ方向に丸める。例えば、−1,600点は−1,000点になる。
-        let remainder = points % 1000
-        let rounded = points - remainder + (remainder >= 500 ? 1000 : 0)
-        return Double(rounded - basePoints * playedScores.count) * (rate / 1000)
+        // 1局ごとの点数がIntに収まっても、合算や切り上げで上限を超えるため、計算前にDecimalへ変換する。
+        let hundreds = playedScores.reduce(Decimal.zero) { $0 + Decimal($1.points) }
+        var thousands = hundreds / 10
+        var rounded = Decimal.zero
+        // 従来どおり、正の合計は四捨五入し、負の合計はゼロ方向に丸める（−1,600点 → −1,000点）。
+        NSDecimalRound(&rounded, &thousands, 0, hundreds < 0 ? .up : .plain)
+        let difference = rounded * 1000 - Decimal(basePoints) * Decimal(playedScores.count)
+        return NSDecimalNumber(decimal: difference).doubleValue * (rate / 1000)
     }
 }
