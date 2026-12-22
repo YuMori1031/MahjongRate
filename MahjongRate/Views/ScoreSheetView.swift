@@ -26,8 +26,12 @@ struct ScoreSheetView: View {
     /// 画面を閉じるための環境値
     @Environment(\.dismiss) private var dismiss
 
+    private static let maxInput = Int.max / 100
+
     /// 入力中のスコア
     @State private var scores: [Score] = []
+    // 変換できない入力も表示に残し、修正前に直前の有効値を保存するのを防ぐ。
+    @State private var invalidInputs: [String: String] = [:]
     /// 符号選択の状態
     @State private var signSelection: [String: Bool] = [:]
     /// 休みの状態
@@ -114,11 +118,22 @@ struct ScoreSheetView: View {
 
     /// プレイヤーごとの入力行を作る
     private func playerRow(player: Player, pid: String) -> some View {
-        let scoreBinding = Binding<Int>(
+        // 初期値の0はプレースホルダーで見せ、最初の数字をそのまま入力できるようにする。
+        // 全桁を消したら保存値は0に戻す。符号は入力欄とは別に選択する。
+        let scoreBinding = Binding<String>(
             get: {
-                abs(scores.first(where: { $0.playerID == pid })?.points ?? 0)
+                if let text = invalidInputs[pid] { return text }
+                let value = scores.first(where: { $0.playerID == pid })?.points.magnitude ?? 0
+                return value == 0 ? "" : String(value)
             },
-            set: { newValue in
+            set: { text in
+                // 百点単位で入力できる範囲は従来と同じ。
+                guard let newValue = Int(text.isEmpty ? "0" : text),
+                      (0...Self.maxInput).contains(newValue) else {
+                    invalidInputs[pid] = text
+                    return
+                }
+                invalidInputs[pid] = nil
                 if let idx = scores.firstIndex(where: { $0.playerID == pid }) {
                     let plus = signSelection[pid] ?? true
                     scores[idx].points = plus ? newValue : -newValue
@@ -157,7 +172,8 @@ struct ScoreSheetView: View {
                 .frame(width: 90)
 
                 HStack(spacing: 6) {
-                    TextField("スコア", value: scoreBinding, formatter: NumberFormatter())
+                    TextField("0", text: scoreBinding)
+                        .accessibilityLabel("\(player.name)のスコア（百点単位）")
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
                         .focused($focusedField, equals: pid)
@@ -283,6 +299,13 @@ struct ScoreSheetView: View {
     /// スコアを保存する
     private func save() async {
         guard let resultDocID = result.id else { return }
+
+        // 局を作成する前に全員分を確認する。既存データがInt.minの場合も絶対値に変換できない。
+        guard invalidInputs.isEmpty, scores.allSatisfy({ $0.points.magnitude <= UInt(Self.maxInput) }) else {
+            alertMessage = "点数欄には0〜\(Self.maxInput)の数字を入力し、符号は＋／−で選択してください。"
+            showAlert = true
+            return
+        }
 
         guard !isPreview else {
             onSaved()

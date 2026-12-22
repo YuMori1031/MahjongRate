@@ -143,11 +143,7 @@ struct GameRecordDetailView: View {
                 overviewCard
             }
 
-            sessionLinkSection
-
-            playerLinkSection
-
-            memberManagementLinkSection
+            recordMenu
         }
         .navigationTitle(liveRecord.title.isEmpty ? "タイトルなし" : liveRecord.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -332,7 +328,7 @@ struct GameRecordDetailView: View {
                         Text(inviteCode)
                             .font(.caption2)
                             .monospaced()
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.white)
                     }
                     .padding(.vertical, 8)
                 }
@@ -351,60 +347,66 @@ struct GameRecordDetailView: View {
     }
 
 
-    /// 対局結果一覧へのリンク
-    private var sessionLinkSection: some View {
-        Section(header: Text("対局結果")) {
+    /// 記録に紐づく画面をまとめ、記録IDが必要な項目は取得後に表示する。
+    private var recordMenu: some View {
+        Section {
             NavigationLink {
                 GameSessionListView(record: liveRecord)
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("対局結果一覧を見る")
-                    Text("登録済み: \(vm.gameResults.count)件")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                menuLabel("対局結果", icon: "list.bullet.rectangle", detail: "登録済み: \(vm.gameResults.count)件")
+            }
+
+            if let id = liveRecord.id ?? record.id {
+                NavigationLink {
+                    PlayerStatisticsView(recordID: id)
+                } label: {
+                    menuLabel("プレイヤー統計", icon: "chart.xyaxis.line")
                 }
+
+                Button {
+                    isShowingPlayerListSheet = true
+                } label: {
+                    menuLabel("プレイヤー", icon: "person.fill", detail: "登録済み: \(playerCount)人", opensSheet: true)
+                }
+            } else {
+                Text("プレイヤー情報を取得できませんでした。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                isShowingMemberManagementSheet = true
+            } label: {
+                menuLabel("参加メンバー", icon: "person.2.fill",
+                          detail: "参加中: \(liveRecord.memberIDs.count)人", opensSheet: true)
             }
         }
     }
 
-    /// プレイヤー一覧へのリンク
-    private var playerLinkSection: some View {
-        Section(header: Text("プレイヤー")) {
-            if liveRecord.id == nil && record.id == nil {
-                Text("プレイヤー情報を取得できませんでした。")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else {
-                Button {
-                    isShowingPlayerListSheet = true
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("プレイヤー一覧を見る")
-                            .foregroundColor(.black)
-                        Text("登録済み \(playerCount) 人")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+    private func menuLabel(_ title: String, icon: String, detail: String? = nil,
+                           opensSheet: Bool = false) -> some View {
+        HStack {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).foregroundStyle(Color.primary)
+                    if let detail {
+                        Text(detail).font(.caption).foregroundStyle(Color.secondary)
                     }
                 }
+            } icon: {
+                Image(systemName: icon).foregroundStyle(Color.accentColor)
+            }
+
+            // NavigationLink は自動で矢印を表示するため、シートを開くボタンだけに補う。
+            if opensSheet {
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .accessibilityHidden(true)
             }
         }
-    }
-    
-    /// 参加メンバー一覧へのリンク
-    private var memberManagementLinkSection: some View {
-        Section(header: Text("参加メンバー")) {
-            Button {
-                isShowingMemberManagementSheet = true
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("参加メンバー一覧を見る")
-                        .foregroundColor(.black)
-                    Text("参加中: \(liveRecord.memberIDs.count) 人")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-        }
+        .contentShape(Rectangle())
     }
 
     /// 管理者バッジ

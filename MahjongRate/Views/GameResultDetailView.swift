@@ -109,12 +109,12 @@ struct GameResultDetailView: View {
     }
 
     /// プレイヤー別の合計点
-    private var totalScores: [String: Int] {
-        var totals: [String: Int] = [:]
+    private var totalScores: [String: Decimal] {
+        var totals: [String: Decimal] = [:]
         for p in players {
             guard let pid = p.id else { continue }
-            let total = roundsForDisplay.reduce(0) { sum, rd in
-                sum + (rd.scores.first { $0.playerID == pid }?.points ?? 0)
+            let total = roundsForDisplay.reduce(Decimal.zero) { sum, rd in
+                sum + Decimal(rd.scores.first { $0.playerID == pid }?.points ?? 0)
             }
             totals[pid] = total
         }
@@ -130,26 +130,13 @@ struct GameResultDetailView: View {
         for p in players {
             guard let pid = p.id else { continue }
 
+            // 休みを0点として含めると、その局の基準点まで収支から引かれてしまう。
             let playedScores: [Score] = roundsForDisplay.compactMap { rd in
                 guard let sc = rd.scores.first(where: { $0.playerID == pid }) else { return nil }
                 return sc.isResting ? nil : sc
             }
 
-            let playedCount = playedScores.count
-            guard playedCount > 0 else {
-                results[pid] = 0.0
-                continue
-            }
-
-            let totalActualPoints = playedScores.reduce(0) { sum, sc in
-                sum + (sc.points * 100)
-            }
-
-            let roundedTotal = roundToNearestThousand(totalActualPoints)
-            let baseTotal = liveResult.basePoints * playedCount
-            let diff = roundedTotal - baseTotal
-            let rateFactor = liveResult.rate / 1000.0
-            results[pid] = Double(diff) * rateFactor
+            results[pid] = liveResult.balance(for: playedScores)
         }
 
         return results
@@ -515,7 +502,8 @@ struct GameResultDetailView: View {
             ForEach(Array(players.enumerated()), id: \.offset) { index, player in
                 let pid = player.id ?? ""
                 let total = totalScores[pid] ?? 0
-                let final = Int(finalScores[pid] ?? 0.0)
+                // 大きな収支もIntへ戻さず、従来と同じく小数部分だけを切り捨てる。
+                let final = (finalScores[pid] ?? 0).rounded(.towardZero)
 
                 HStack {
                     Button {
@@ -541,7 +529,7 @@ struct GameResultDetailView: View {
                     Spacer()
 
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("合計 \(total)")
+                        Text("合計 \(total, format: .number)")
                             .font(.caption)
                             .foregroundColor(scoreColor(points: total, isResting: false))
                             .monospacedDigit()
@@ -549,7 +537,7 @@ struct GameResultDetailView: View {
                             .padding(.vertical, 3)
                             .background(scoreColor(points: total, isResting: false).opacity(0.12))
                             .clipShape(Capsule())
-                        Text("収支 \(final)")
+                        Text("収支 \(final, format: .number.precision(.fractionLength(0)))")
                             .font(.subheadline)
                             .foregroundColor(scoreColor(points: final, isResting: false))
                             .monospacedDigit()
@@ -580,18 +568,11 @@ struct GameResultDetailView: View {
     }
 
     /// 点数に応じた表示色を返す
-    private func scoreColor(points: Int, isResting: Bool) -> Color {
+    private func scoreColor<T: SignedNumeric & Comparable>(points: T, isResting: Bool) -> Color {
         if isResting { return .secondary }
         if points > 0 { return .blue }
         if points < 0 { return .red }
         return .primary
-    }
-
-    /// 点数を1000点単位に丸める
-    private func roundToNearestThousand(_ score: Int) -> Int {
-        let remainder = score % 1000
-        if remainder >= 500 { return score + (1000 - remainder) }
-        return score - remainder
     }
 
     /// Firestore の購読を開始する
