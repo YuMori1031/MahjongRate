@@ -298,6 +298,7 @@ final class StorageViewModel: ObservableObject {
         title: String,
         rate: Double,
         basePoints: Int,
+        settlementRule: SettlementRule?,
         recordID: String,
         players: [Player]
     ) {
@@ -310,6 +311,7 @@ final class StorageViewModel: ObservableObject {
             title: title,
             rate: rate,
             basePoints: basePoints,
+            settlementRule: settlementRule,
             playerIDs: ids,
             updatedAt: nil
         )

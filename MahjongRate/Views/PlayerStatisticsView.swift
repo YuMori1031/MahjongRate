@@ -8,6 +8,7 @@ struct PlayerStatisticsView: View {
     @State private var selectedID: String?
     @State private var loading = true
     @State private var failed = false
+    @State private var excluded = 0
     @State private var reload = 0
 
     var body: some View {
@@ -23,6 +24,10 @@ struct PlayerStatisticsView: View {
             } else if let player = players.first(where: { $0.id == selectedID }) ?? players.first {
                 ScrollViewReader { proxy in
                     List {
+                        if excluded > 0 {
+                            Text("人数か合計点が合わない\(excluded)戦を除外しました。対局結果を確認してください。")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
                         Section {
                             Picker("プレイヤー", selection: Binding(
                                 get: { player.id }, set: { selectedID = $0 }
@@ -42,7 +47,7 @@ struct PlayerStatisticsView: View {
                         } header: {
                             Text("順位分布")
                         } footer: {
-                            Text("休みを除き、各局の得点が高い順に集計します。同点は同順位です。")
+                            Text("休みを除き、各戦の得点が高い順に集計します。同点は同順位です。")
                         }
                         Section("参加プレイヤーの合計収支") {
                             ForEach(players) { item in
@@ -65,9 +70,12 @@ struct PlayerStatisticsView: View {
                     }
                     .refreshable { await load(showProgress: false) }
                 }
+            } else if excluded > 0 {
+                ContentUnavailableView("精算できる対局がありません", systemImage: "exclamationmark.triangle",
+                                       description: Text("対局結果で参加人数と合計点を確認してください。"))
             } else {
                 ContentUnavailableView("まだ成績がありません", systemImage: "chart.bar",
-                                       description: Text("局のスコアを保存すると統計が表示されます。"))
+                                       description: Text("対局のスコアを保存すると統計が表示されます。"))
             }
         }
         .navigationTitle("プレイヤー統計")
@@ -85,7 +93,7 @@ struct PlayerStatisticsView: View {
             Text(player.total, format: .number.precision(.fractionLength(0...2)))
                 .font(.largeTitle.bold()).monospacedDigit()
                 .foregroundStyle(player.total < 0 ? Color.red : Color.primary)
-            LabeledContent("参加局数", value: "\(player.count)局")
+            LabeledContent("参加対局数", value: "\(player.count)戦")
             LabeledContent("平均順位") {
                 Text(player.average, format: .number.precision(.fractionLength(2)))
             }
@@ -120,7 +128,7 @@ struct PlayerStatisticsView: View {
         // 4位までは該当局がなくても表示し、5位以下の記録があればその順位まで広げる。
         Chart(1...max(4, player.ranks.keys.max() ?? 1), id: \.self) { rank in
             let count = player.ranks[rank, default: 0]
-            BarMark(x: .value("順位", "\(rank)位"), y: .value("局数", count))
+            BarMark(x: .value("順位", "\(rank)位"), y: .value("対局数", count))
                 .foregroundStyle(rank == 1 ? Color.teal : Color.accentColor)
                 .cornerRadius(5)
                 .annotation(position: .top) { Text("\(count)").font(.caption) }
@@ -137,7 +145,9 @@ struct PlayerStatisticsView: View {
         loading = showProgress
         defer { loading = false }
         do {
-            players = try await FirestoreStorage().fetchPlayerStatistics(for: recordID)
+            let result = try await FirestoreStorage().fetchPlayerStatistics(for: recordID)
+            players = result.players
+            excluded = result.excluded
             failed = false
         } catch {
             failed = !Task.isCancelled

@@ -22,11 +22,18 @@ struct PlayerStatistics: Identifiable {
     var firstRate: Double { Double(ranks[1, default: 0]) / Double(max(count, 1)) }
 
     /// 休みを除き、同点なら同順位として対局結果を加算する。
+    /// 返り値は、人数や合計点が合わず精算から除外した戦数。
+    @discardableResult
     static func append(_ result: GameResult, rounds: [[Score]], names: [String: String],
-                       to stats: inout [String: PlayerStatistics]) {
+                       to stats: inout [String: PlayerStatistics]) -> Int {
+        var excluded = 0
         let participants = Set(result.playerIDs)
-        var played: [String: [Score]] = [:]
+        let balances = result.balances(for: rounds)
         for round in rounds {
+            if result.settlementRule != nil && result.settlement(round) == nil {
+                excluded += 1
+                continue
+            }
             let active = round.filter { !$0.isResting && participants.contains($0.playerID) }
             for score in active {
                 let id = score.playerID
@@ -34,15 +41,15 @@ struct PlayerStatistics: Identifiable {
                 let rank = 1 + active.filter { $0.points > score.points }.count
                 let player = PlayerStatistics(id: id, name: names[id] ?? "未登録（" + id.prefix(4) + "）")
                 stats[id, default: player].ranks[rank, default: 0] += 1
-                played[id, default: []].append(score)
             }
         }
         // 横軸は本人の参加順なので、全局休みの対局は履歴に加えない。
-        for (id, scores) in played {
+        for (id, balance) in balances {
             guard var player = stats[id] else { continue }
-            let amount = player.total + result.balance(for: scores)
+            let amount = player.total + balance
             player.history.append(Entry(id: player.history.count + 1, title: result.title, balance: amount))
             stats[id] = player
         }
+        return excluded
     }
 }
