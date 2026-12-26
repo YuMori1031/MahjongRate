@@ -32,7 +32,10 @@ final class StorageViewModel: ObservableObject {
     @Published var gameRounds: [GameRound] = []
     /// スコア一覧
     @Published var scores: [Score] = []
-    enum RecordsState { case loading, cached, confirmed, failed }
+    enum RecordsState: Equatable {
+        case loading, cached, confirmed, failed
+        case unreadable(Int)
+    }
     @Published private(set) var recordsState: RecordsState = .loading
     private var subscription = UUID()
 
@@ -122,9 +125,14 @@ final class StorageViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.subscription == token, Auth.auth().currentUser?.uid == uid else { return }
                 switch result {
-                case .success(let (records, cached)):
+                case .success(let (records, cached, unreadable)):
                     self.gameRecords = records
-                    self.recordsState = cached ? .cached : .confirmed
+                    // 全件の変換に失敗しても、サーバーで0件と確認した扱いにはしない。
+                    if unreadable > 0 {
+                        self.recordsState = .unreadable(unreadable)
+                    } else {
+                        self.recordsState = cached ? .cached : .confirmed
+                    }
                 case .failure(let error):
                     let failure = error as NSError
                     print("記録一覧の取得に失敗", failure.domain, failure.code)
