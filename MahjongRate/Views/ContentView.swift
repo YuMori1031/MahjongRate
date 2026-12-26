@@ -126,10 +126,19 @@ struct ContentView: View {
             } actions: {
                 Button("再試行") { vm.startMyGameRecords() }
             }
+        } else if vm.gameRecords.isEmpty, case .unreadable(let count) = vm.recordsState {
+            ContentUnavailableView {
+                Label("記録を読み込めません", systemImage: "exclamationmark.triangle")
+            } actions: {
+                unreadableNotice(count)
+            }
         } else if vm.gameRecords.isEmpty {
             emptyStateView
         } else {
             List {
+                if case .unreadable(let count) = vm.recordsState {
+                    unreadableNotice(count)
+                }
                 let sectionKeys = groupedRecords.keys.sorted(by: >)
                 ForEach(sectionKeys, id: \.self) { key in
                     Section(header: Text(key)) {
@@ -159,6 +168,15 @@ struct ContentView: View {
                 }
             }
             .animation(.default, value: vm.gameRecords)
+        }
+    }
+
+    private func unreadableNotice(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(count)件の記録を読み込めませんでした。")
+                .font(.subheadline)
+            Button("再試行") { vm.startMyGameRecords() }
+                .buttonStyle(.bordered)
         }
     }
 
