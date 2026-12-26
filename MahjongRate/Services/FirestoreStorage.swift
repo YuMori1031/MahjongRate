@@ -182,7 +182,7 @@ final class FirestoreStorage {
     @discardableResult
     func subscribeGameRecords(
         uid: String,
-        onUpdate: @escaping (Result<([GameRecord], Bool), Error>) -> Void
+        onUpdate: @escaping (Result<(records: [GameRecord], cached: Bool, unreadable: Int), Error>) -> Void
     ) -> ListenerRegistration {
         db.collection("gameRecords")
             .whereField("memberIDs", arrayContains: uid)
@@ -193,13 +193,10 @@ final class FirestoreStorage {
                     return
                 }
                 guard let snap else { return }
-                do {
-                    let list = try snap.documents.map { try $0.data(as: GameRecord.self) }
-                        .sorted { ($0.updatedAt?.dateValue() ?? $0.date) > ($1.updatedAt?.dateValue() ?? $1.date) }
-                    onUpdate(.success((list, snap.metadata.isFromCache)))
-                } catch {
-                    onUpdate(.failure(error))
-                }
+                // 旧形式などで変換できない記録だけを除き、正常な記録は引き続き表示する。
+                let list = snap.documents.compactMap { try? $0.data(as: GameRecord.self) }
+                    .sorted { ($0.updatedAt?.dateValue() ?? $0.date) > ($1.updatedAt?.dateValue() ?? $1.date) }
+                onUpdate(.success((list, snap.metadata.isFromCache, snap.documents.count - list.count)))
             }
     }
 
