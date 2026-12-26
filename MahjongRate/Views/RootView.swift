@@ -40,7 +40,18 @@ struct RootView: View {
             ZStack(alignment: .leading) {
                 NavigationStack(path: $path) {
                     Group {
-                        if auth.user == nil {
+                        if auth.sessionState == .checking {
+                            ProgressView("ログイン状態を確認中…")
+                        } else if auth.sessionState == .retry {
+                            ContentUnavailableView {
+                                Label("ログイン状態を確認できません", systemImage: "wifi.exclamationmark")
+                            } description: {
+                                Text("通信環境を確認して再試行してください。")
+                            } actions: {
+                                Button("再試行") { auth.retrySession() }
+                                Button("ログアウト") { try? auth.signOut() }
+                            }
+                        } else if auth.user == nil {
                             LoginView()
                         } else {
                             ContentView(

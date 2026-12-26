@@ -57,7 +57,7 @@ struct ContentView: View {
             ZStack {
                 recordListView
 
-                if path.isEmpty {
+                if path.isEmpty && (vm.recordsState == .confirmed || !vm.gameRecords.isEmpty) {
                     floatingButton
                 }
             }
@@ -110,16 +110,23 @@ struct ContentView: View {
                 Text("この操作を行うと、記録一覧からこの項目が削除されます。")
             }
         }
-        .loadingOverlay(
-            isPresented: vm.isLoadingMyGameRecords && path.isEmpty,
-            message: "読み込み中…"
-        )
     }
 
-    /// 記録一覧の表示
+    /// 「記録なし」はサーバーで0件と確認できた場合だけ表示する。
     @ViewBuilder
     private var recordListView: some View {
-        if vm.gameRecords.isEmpty {
+        if vm.recordsState == .loading {
+            ProgressView("読み込み中…")
+        } else if vm.recordsState == .failed || (vm.recordsState == .cached && vm.gameRecords.isEmpty) {
+            ContentUnavailableView {
+                Label(vm.recordsState == .failed ? "記録を取得できません" : "サーバーに確認中…",
+                      systemImage: "arrow.triangle.2.circlepath")
+            } description: {
+                Text("通信環境を確認してください。")
+            } actions: {
+                Button("再試行") { vm.startMyGameRecords() }
+            }
+        } else if vm.gameRecords.isEmpty {
             emptyStateView
         } else {
             List {
