@@ -23,78 +23,83 @@ final class AuthViewModel: ObservableObject {
 
     /// 現在のログインユーザー
     @Published var user: User? = nil
-    /// 認証状態の初期化完了フラグ
-    @Published var isAuthInitialized: Bool = false
-
+    enum SessionState {
+        case checking, ready, retry
+    }
+    @Published private(set) var sessionState: SessionState = .checking
     private var handle: AuthStateDidChangeListenerHandle?
+    private var verification: Task<Void, Never>?
+    private var setup: Task<Void, Never>?
 
     private init() {}
 
-    /// 認証状態の監視を開始する
+    /// 初回通知もリスナーから受け取り、起動時の二重照会を防ぐ。
     func start() {
         guard handle == nil, FirebaseApp.app() != nil else { return }
+        handle = Auth.auth().addStateDidChangeListener { [weak self] auth, current in
+            guard let self, self.handle != nil, auth.currentUser === current else { return }
+            self.restore(current)
+        }
+    }
 
-        isAuthInitialized = false
+    func retrySession() {
+        restore(Auth.auth().currentUser)
+    }
 
-        if let current = Auth.auth().currentUser {
-            self.user = current
-        } else {
-            self.user = nil
+    private func restore(_ current: User?) {
+        verification?.cancel()
+        setup?.cancel()
+        if user !== current {
+            StorageViewModel.shared.reset()
+            user = nil
+        }
+        guard let current else {
+            sessionState = .ready
+            return
         }
 
-        isAuthInitialized = true
-
-        if let current = Auth.auth().currentUser {
-            Task { @MainActor in
-                do {
-                    try await reloadUser(current)
-
-                    if current.isEmailVerified {
-                        self.user = current
-                        runPostLoginSetup(for: current)
-                    } else {
-                        try? Auth.auth().signOut()
-                        self.user = nil
-                    }
-                } catch {
-                    try? Auth.auth().signOut()
-                    self.user = nil
+        sessionState = .checking
+        verification = Task {
+            do {
+                try await reloadUser(current)
+                // 別のログインやログアウト後に古い応答を反映しない。
+                guard !Task.isCancelled, Auth.auth().currentUser === current else { return }
+                guard current.isEmailVerified else {
+                    try signOut()
+                    return
                 }
-            }
-        }
-
-        handle = Auth.auth().addStateDidChangeListener { [weak self] _, newUser in
-            guard let self else { return }
-
-            guard let u = newUser else {
-                self.user = nil
-                return
-            }
-
-            Task { @MainActor in
-                do {
-                    try await self.reloadUser(u)
-
-                    if u.isEmailVerified {
-                        self.user = u
-                        self.runPostLoginSetup(for: u)
-                    } else {
-                        try? Auth.auth().signOut()
-                        self.user = nil
-                    }
-                } catch {
-                    try? Auth.auth().signOut()
-                    self.user = nil
+                user = current
+                sessionState = .ready
+                runPostLoginSetup(for: current)
+            } catch {
+                guard !Task.isCancelled, Auth.auth().currentUser === current else { return }
+                let failure = error as NSError
+                print("認証の再確認に失敗", failure.domain, failure.code)
+                // 通信障害などでは認証情報を消さず、再確認が済むまで記録を表示しない。
+                sessionState = .retry
+                if Self.requiresSignOut(failure) {
+                    try? signOut()
                 }
             }
         }
     }
 
-    /// 認証状態の監視を停止する
+    static func requiresSignOut(_ error: NSError) -> Bool {
+        guard error.domain == AuthErrors.domain else { return false }
+        switch AuthErrorCode(rawValue: error.code) {
+        case .userDisabled, .userNotFound, .invalidUserToken, .userTokenExpired:
+            return true
+        default:
+            return false
+        }
+    }
+
     func stopListening() {
-        if let h = handle {
-            Auth.auth().removeStateDidChangeListener(h)
-            handle = nil
+        verification?.cancel()
+        setup?.cancel()
+        if let handle {
+            Auth.auth().removeStateDidChangeListener(handle)
+            self.handle = nil
         }
     }
 
@@ -142,7 +147,7 @@ final class AuthViewModel: ObservableObject {
         let result = try await Auth.auth().signIn(withEmail: email, password: password)
         let loggedIn = result.user
 
-        try await reloadUser(loggedIn)
+        guard Auth.auth().currentUser === loggedIn else { return }
         if !loggedIn.isEmailVerified {
             try Auth.auth().signOut()
             throw NSError(
@@ -155,15 +160,17 @@ final class AuthViewModel: ObservableObject {
             )
         }
 
-        self.user = loggedIn
-        runPostLoginSetup(for: loggedIn)
+        // 認証後の画面遷移と初期化はリスナーに一本化する。
     }
 
     /// ログアウトする
     func signOut() throws {
-        StorageViewModel.shared.reset()
         try Auth.auth().signOut()
+        verification?.cancel()
+        setup?.cancel()
+        StorageViewModel.shared.reset()
         user = nil
+        sessionState = .ready
     }
 
     /// 再認証を行う
@@ -381,18 +388,16 @@ final class AuthViewModel: ObservableObject {
 
     /// ログイン後の初期化処理を実行する
     private func runPostLoginSetup(for user: User) {
-        Task { [weak self] in
-            guard let self else { return }
-
+        setup = Task { [weak self] in
+            guard let self, !Task.isCancelled, Auth.auth().currentUser === user else { return }
             do {
-                try await self.reloadUser(user)
-
-                guard user.isEmailVerified else { return }
 
                 _ = try await self.getIDToken(user)
 
+                guard !Task.isCancelled, Auth.auth().currentUser === user else { return }
                 try await self.ensureMemberWithRetry()
 
+                guard !Task.isCancelled, Auth.auth().currentUser === user else { return }
                 if StorageViewModel.shared.members.isEmpty {
                     StorageViewModel.shared.startMembers()
                 }
@@ -428,6 +433,7 @@ final class AuthViewModel: ObservableObject {
         var lastError: Error?
 
         for attempt in 1...5 {
+            try Task.checkCancellation()
             do {
                 try await storage.ensureCurrentUserMemberExists()
                 return
