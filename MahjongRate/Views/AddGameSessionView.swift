@@ -24,6 +24,7 @@ struct AddGameSessionView: View {
     @State private var date: Date = Date()
     /// 入力中のレート
     @State private var rate: Double = 50.0
+    @State private var rule: SettlementRule?
     /// 入力中の原点
     @State private var basePoints: Int = 25000
 
@@ -56,7 +57,8 @@ struct AddGameSessionView: View {
 
     /// 保存可能かどうか
     private var canSave: Bool {
-        !trimmedTitle.isEmpty && !selectedPlayerIDs.isEmpty && !hasReachedSessionLimit
+        if let rule, !rule.isValid || selectedPlayerIDs.count < rule.seats { return false }
+        return !trimmedTitle.isEmpty && !selectedPlayerIDs.isEmpty && !hasReachedSessionLimit
     }
 
     /// 対局結果数の上限に達しているか
@@ -100,7 +102,7 @@ struct AddGameSessionView: View {
 
                         HStack {
                             Image(systemName: "target").foregroundColor(.orange)
-                            Picker("原点", selection: $basePoints) {
+                            Picker(rule == nil ? "原点" : "持ち点", selection: $basePoints) {
                                 ForEach(pointsOptions, id: \.self) { p in
                                     Text("\(p)点").tag(p)
                                 }
@@ -109,6 +111,8 @@ struct AddGameSessionView: View {
                             .frame(maxWidth: .infinity)
                         }
                     }
+
+                    SettlementSection(rule: $rule, base: basePoints, players: selectedPlayerIDs.count)
 
                     Section(header: Text("プレイヤー")) {
                         if selectedPlayerIDs.isEmpty {
@@ -235,6 +239,7 @@ struct AddGameSessionView: View {
             title: trimmedTitle,
             rate: rate,
             basePoints: basePoints,
+            settlementRule: rule,
             recordID: recordID,
             players: selectedPlayers
         )

@@ -22,6 +22,7 @@ struct GameResult: Identifiable, Codable {
     var rate: Double
     /// 原点
     var basePoints: Int
+    var settlementRule: SettlementRule?
     /// 参加プレイヤーID一覧
     var playerIDs: [String] = []
     /// 更新日時
@@ -35,6 +36,7 @@ struct GameResult: Identifiable, Codable {
         title: String,
         rate: Double,
         basePoints: Int,
+        settlementRule: SettlementRule? = nil,
         playerIDs: [String] = [],
         updatedAt: Timestamp? = nil
     ) {
@@ -44,6 +46,7 @@ struct GameResult: Identifiable, Codable {
         self.title = title
         self.rate = rate
         self.basePoints = basePoints
+        self.settlementRule = settlementRule
         self.playerIDs = playerIDs
         self.updatedAt = updatedAt
     }

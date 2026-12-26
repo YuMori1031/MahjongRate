@@ -558,7 +558,7 @@ final class FirestoreStorage {
 
 extension FirestoreStorage {
     /// 統計画面を開いたときに、この記録の成績だけを日付順に集計する。
-    func fetchPlayerStatistics(for recordID: String) async throws -> [PlayerStatistics] {
+    func fetchPlayerStatistics(for recordID: String) async throws -> (players: [PlayerStatistics], excluded: Int) {
         let record = db.collection("gameRecords").document(recordID)
         let players = try await record.collection("players").getDocuments()
         var names: [String: String] = [:]
@@ -568,6 +568,7 @@ extension FirestoreStorage {
         // 前回までの累計に加算するため、対局結果は古い順に処理する。
         let results = try await record.collection("gameResults").order(by: "date").getDocuments()
         var stats: [String: PlayerStatistics] = [:]
+        var excluded = 0
         for doc in results.documents {
             try Task.checkCancellation()
             let result = try doc.data(as: GameResult.self)
@@ -595,13 +596,14 @@ extension FirestoreStorage {
                 }
                 return values
             }
-            PlayerStatistics.append(result, rounds: scores, names: names, to: &stats)
+            excluded += PlayerStatistics.append(result, rounds: scores, names: names, to: &stats)
         }
         // 初期表示は累計収支が最大の人。同額・同名でも再読み込みで順序が変わらないようIDまで比較する。
-        return stats.values.sorted {
+        let sorted = stats.values.sorted {
             if $0.total != $1.total { return $0.total > $1.total }
             if $0.name != $1.name { return $0.name < $1.name }
             return $0.id < $1.id
         }
+        return (sorted, excluded)
     }
 }

@@ -52,6 +52,24 @@ struct ScoreSheetView: View {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
 
+    private var activeScores: [Score] {
+        scores.filter { isResting[$0.playerID] != true }
+    }
+
+    private var enteredTotal: Decimal {
+        activeScores.reduce(Decimal.zero) { sum, score in
+            let points = Decimal(score.points.magnitude) * 100
+            return sum + (signSelection[score.playerID] == false ? -points : points)
+        }
+    }
+
+    private var validationMessage: String? {
+        guard let rule = result.settlementRule else { return nil }
+        if activeScores.count != rule.seats { return "休みを除いて\(rule.seats)人にしてください。" }
+        let difference = enteredTotal - Decimal(result.basePoints) * Decimal(rule.seats)
+        return difference == 0 ? nil : "持ち点合計との差 \(difference.formatted())点"
+    }
+
     /// スコア入力画面
     var body: some View {
         NavigationStack {
@@ -78,13 +96,21 @@ struct ScoreSheetView: View {
                     .padding(.vertical, 4)
                 }
 
+                if result.settlementRule != nil {
+                    Text("合計 \(enteredTotal, format: .number)点").monospacedDigit()
+                    if let message = validationMessage {
+                        Text(message).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+
                 Button("保存") {
                     Task { await save() }
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
                 .foregroundColor(.white)
-                .background(Color.blue)
+                .background(isLoadingExistingScores ? Color.gray : Color.blue)
+                .disabled(isLoadingExistingScores)
                 .cornerRadius(10)
             }
             .padding()
@@ -95,7 +121,7 @@ struct ScoreSheetView: View {
                     Task { await loadExistingScoresIfNeeded() }
                 }
             }
-            .navigationTitle(round == nil ? "新しい局のスコアを入力" : "第\(round!.roundNumber)局のスコアを編集")
+            .navigationTitle(round == nil ? "第\(nextRoundNumber)戦のスコアを入力" : "第\(round!.roundNumber)戦のスコアを編集")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -303,6 +329,12 @@ struct ScoreSheetView: View {
         // 局を作成する前に全員分を確認する。既存データがInt.minの場合も絶対値に変換できない。
         guard invalidInputs.isEmpty, scores.allSatisfy({ $0.points.magnitude <= UInt(Self.maxInput) }) else {
             alertMessage = "点数欄には0〜\(Self.maxInput)の数字を入力し、符号は＋／−で選択してください。"
+            showAlert = true
+            return
+        }
+
+        if let message = validationMessage {
+            alertMessage = message
             showAlert = true
             return
         }

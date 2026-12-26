@@ -114,7 +114,8 @@ struct GameResultDetailView: View {
         for p in players {
             guard let pid = p.id else { continue }
             let total = roundsForDisplay.reduce(Decimal.zero) { sum, rd in
-                sum + Decimal(rd.scores.first { $0.playerID == pid }?.points ?? 0)
+                if liveResult?.settlementRule != nil && liveResult?.settlement(rd.scores) == nil { return sum }
+                return sum + Decimal(rd.scores.first { $0.playerID == pid }?.points ?? 0)
             }
             totals[pid] = total
         }
@@ -123,23 +124,7 @@ struct GameResultDetailView: View {
 
     /// 収支の最終スコア
     private var finalScores: [String: Double] {
-        guard let liveResult else { return [:] }
-
-        var results: [String: Double] = [:]
-
-        for p in players {
-            guard let pid = p.id else { continue }
-
-            // 休みを0点として含めると、その局の基準点まで収支から引かれてしまう。
-            let playedScores: [Score] = roundsForDisplay.compactMap { rd in
-                guard let sc = rd.scores.first(where: { $0.playerID == pid }) else { return nil }
-                return sc.isResting ? nil : sc
-            }
-
-            results[pid] = liveResult.balance(for: playedScores)
-        }
-
-        return results
+        liveResult?.balances(for: roundsForDisplay.map(\.scores)) ?? [:]
     }
 
     /// 対局結果の詳細ビュー
@@ -235,7 +220,7 @@ struct GameResultDetailView: View {
         .alert("上限に達しました", isPresented: $isShowingRoundLimitAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("この対局の局は最大20局まで登録できます。")
+            Text("この対局は最大20戦まで登録できます。")
         }
         .overlay {
             if showingPlayerNameDialog {
@@ -317,7 +302,7 @@ struct GameResultDetailView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "target")
                             .foregroundColor(.orange)
-                        Text("原点")
+                        Text(result.settlementRule == nil ? "原点" : "持ち点")
                         Spacer()
                         Text("\(result.basePoints)点")
                             .foregroundColor(.secondary)
@@ -325,6 +310,10 @@ struct GameResultDetailView: View {
                     }
                     .padding(.vertical, 10)
 
+                    if let rule = result.settlementRule {
+                        Text("返し点 \(rule.returnPoints)点 · オカ \(rule.oka(base: result.basePoints).formatted()) · ウマ \(rule.description)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .background(
@@ -366,7 +355,7 @@ struct GameResultDetailView: View {
                     scoreSheetRoute = .new
                 }
             } label: {
-                Text("記録追加")
+                Text("対局を追加")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
@@ -388,7 +377,7 @@ struct GameResultDetailView: View {
                 Button {
                     scoreSheetRoute = .edit(rd.round)
                 } label: {
-                    Text("第\(rd.round.roundNumber)局")
+                    Text("第\(rd.round.roundNumber)戦")
                         .font(.subheadline)
                         .foregroundColor(.white)
                         .padding(.horizontal, 10)
@@ -463,6 +452,24 @@ struct GameResultDetailView: View {
                     Divider()
                 }
             }
+            if let result = liveResult, result.settlementRule != nil {
+                if let lines = result.settlement(rd.scores) {
+                    DisclosureGroup("精算内訳") {
+                        ForEach(players) { player in
+                            if let line = lines[player.id ?? ""] {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    LabeledContent("\(line.rank)位  \(player.name)",
+                                                   value: line.balance.formatted(.number.precision(.fractionLength(0...2))))
+                                    Text("素点 \(line.raw.formatted())  ウマ \(line.uma.formatted())  オカ \(line.oka.formatted())")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical, 4)
+                            }
+                        }
+                    }
+                } else {
+                    Text("精算対象外です。参加人数と合計点を確認してください。").font(.caption).foregroundStyle(.orange)
+                }
+            }
         }
         .padding(12)
         .background(
@@ -479,7 +486,9 @@ struct GameResultDetailView: View {
 
     /// 最終成績のカード表示
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let totals = totalScores
+        let balances = finalScores
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "trophy.fill")
                     .foregroundColor(.orange)
@@ -501,9 +510,10 @@ struct GameResultDetailView: View {
 
             ForEach(Array(players.enumerated()), id: \.offset) { index, player in
                 let pid = player.id ?? ""
-                let total = totalScores[pid] ?? 0
+                let total = totals[pid] ?? 0
                 // 大きな収支もIntへ戻さず、従来と同じく小数部分だけを切り捨てる。
-                let final = (finalScores[pid] ?? 0).rounded(.towardZero)
+                let balance = balances[pid] ?? 0
+                let final = liveResult?.settlementRule == nil ? balance.rounded(.towardZero) : balance
 
                 HStack {
                     Button {
@@ -537,7 +547,7 @@ struct GameResultDetailView: View {
                             .padding(.vertical, 3)
                             .background(scoreColor(points: total, isResting: false).opacity(0.12))
                             .clipShape(Capsule())
-                        Text("収支 \(final, format: .number.precision(.fractionLength(0)))")
+                        Text("収支 \(final, format: .number.precision(.fractionLength(0...2)))")
                             .font(.subheadline)
                             .foregroundColor(scoreColor(points: final, isResting: false))
                             .monospacedDigit()

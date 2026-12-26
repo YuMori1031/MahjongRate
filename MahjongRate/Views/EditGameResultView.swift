@@ -31,6 +31,7 @@ struct EditGameResultView: View {
     @State private var date: Date
     /// 入力中のレート
     @State private var rate: Double
+    @State private var rule: SettlementRule?
     /// 入力中の原点
     @State private var basePoints: Int
     /// 選択中のプレイヤーID一覧
@@ -72,6 +73,7 @@ struct EditGameResultView: View {
         _title = State(initialValue: initial.title)
         _date = State(initialValue: initial.date)
         _rate = State(initialValue: initial.rate)
+        _rule = State(initialValue: initial.settlementRule)
         _basePoints = State(initialValue: initial.basePoints)
         _selectedPlayerIDs = State(initialValue: initial.playerIDs)
     }
@@ -91,6 +93,7 @@ struct EditGameResultView: View {
 
     /// 保存可能かどうか
     private var canSave: Bool {
+        if let rule, !rule.isValid || selectedPlayerIDs.count < rule.seats { return false }
         guard !isSaving else { return false }
         guard !trimmedTitle.isEmpty else { return false }
         guard !selectedPlayerIDs.isEmpty else { return false }
@@ -121,12 +124,15 @@ struct EditGameResultView: View {
                         }
                     }
 
-                    Picker("原点", selection: $basePoints) {
+                    Picker(rule == nil ? "原点" : "持ち点", selection: $basePoints) {
                         ForEach(basePointsOptions, id: \.self) { p in
                             Text("\(p)点").tag(p)
                         }
                     }
                 }
+
+                SettlementSection(rule: $rule, base: basePoints, players: selectedPlayerIDs.count)
+                Text("ルールの変更は、この対局結果の全戦に適用されます。").font(.caption)
 
                 Section(header: Text("プレイヤー")) {
                     if selectedPlayerIDs.isEmpty {
@@ -242,6 +248,7 @@ struct EditGameResultView: View {
 
         do {
             let db = Firestore.firestore()
+            let ruleData: Any = try rule.map { try Firestore.Encoder().encode($0) as Any } ?? FieldValue.delete()
 
             try await db.collection("gameRecords")
                 .document(recordID)
@@ -252,6 +259,7 @@ struct EditGameResultView: View {
                     "date": Timestamp(date: date),
                     "rate": rate,
                     "basePoints": basePoints,
+                    "settlementRule": ruleData,
                     "playerIDs": selectedPlayerIDs,
                     "updatedAt": FieldValue.serverTimestamp()
                 ])
