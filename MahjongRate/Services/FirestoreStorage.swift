@@ -181,38 +181,25 @@ final class FirestoreStorage {
     /// 対局記録の更新を購読する
     @discardableResult
     func subscribeGameRecords(
-        onUpdate: @escaping ([GameRecord]) -> Void
+        uid: String,
+        onUpdate: @escaping (Result<([GameRecord], Bool), Error>) -> Void
     ) -> ListenerRegistration {
-
-        guard let uid = Auth.auth().currentUser?.uid, !uid.isEmpty else {
-            onUpdate([])
-            return NoopListenerRegistration()
-        }
-
-        return db.collection("gameRecords")
+        db.collection("gameRecords")
             .whereField("memberIDs", arrayContains: uid)
-            .addSnapshotListener { snap, error in
-                if let error = error as NSError? {
-                    if error.domain == FirestoreErrorDomain,
-                       error.code == FirestoreErrorCode.permissionDenied.rawValue,
-                       Auth.auth().currentUser == nil {
-                        return
-                    }
-                    print("Firestore subscribeGameRecords エラー:", error)
+            // 空キャッシュの後でサーバーも0件なら、メタデータだけが変化する。
+            .addSnapshotListener(includeMetadataChanges: true) { snap, error in
+                if let error {
+                    onUpdate(.failure(error))
                     return
                 }
-
-                var list = snap?.documents.compactMap {
-                    try? $0.data(as: GameRecord.self)
-                } ?? []
-
-                list.sort { lhs, rhs in
-                    let lDate = lhs.updatedAt?.dateValue() ?? lhs.date
-                    let rDate = rhs.updatedAt?.dateValue() ?? rhs.date
-                    return lDate > rDate
+                guard let snap else { return }
+                do {
+                    let list = try snap.documents.map { try $0.data(as: GameRecord.self) }
+                        .sorted { ($0.updatedAt?.dateValue() ?? $0.date) > ($1.updatedAt?.dateValue() ?? $1.date) }
+                    onUpdate(.success((list, snap.metadata.isFromCache)))
+                } catch {
+                    onUpdate(.failure(error))
                 }
-
-                onUpdate(list)
             }
     }
 

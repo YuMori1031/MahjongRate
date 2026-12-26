@@ -32,8 +32,9 @@ final class StorageViewModel: ObservableObject {
     @Published var gameRounds: [GameRound] = []
     /// スコア一覧
     @Published var scores: [Score] = []
-    /// 対局記録の読み込み中フラグ
-    @Published var isLoadingMyGameRecords: Bool = false
+    enum RecordsState { case loading, cached, confirmed, failed }
+    @Published private(set) var recordsState: RecordsState = .loading
+    private var subscription = UUID()
 
     /// 月別にグルーピングした対局記録
     var groupedRecords: [String: [GameRecord]] {
@@ -57,11 +58,9 @@ final class StorageViewModel: ObservableObject {
         listeners.forEach { $0.remove() }
         listeners.removeAll()
 
-        myGameRecordsListener?.remove()
-        myGameRecordsListener = nil
-
+        stopMyGameRecords()
+        membersListener = nil
         members = []
-        gameRecords = []
         gameResults = []
         gameRounds = []
         scores = []
@@ -113,34 +112,36 @@ final class StorageViewModel: ObservableObject {
 
     /// 自分の対局記録の購読を開始する
     func startMyGameRecords() {
-        myGameRecordsListener?.remove()
-        myGameRecordsListener = nil
-
-        isLoadingMyGameRecords = true
-
-        var didFinishInitialLoad = false
-        let sub = service.subscribeGameRecords { [weak self] updated in
+        stopMyGameRecords()
+        guard let uid = Auth.auth().currentUser?.uid else {
+            recordsState = .failed
+            return
+        }
+        let token = subscription
+        myGameRecordsListener = service.subscribeGameRecords(uid: uid) { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
-                self.gameRecords = updated
-
-                if !didFinishInitialLoad {
-                    didFinishInitialLoad = true
-                    self.isLoadingMyGameRecords = false
+                guard let self, self.subscription == token, Auth.auth().currentUser?.uid == uid else { return }
+                switch result {
+                case .success(let (records, cached)):
+                    self.gameRecords = records
+                    self.recordsState = cached ? .cached : .confirmed
+                case .failure(let error):
+                    let failure = error as NSError
+                    print("記録一覧の取得に失敗", failure.domain, failure.code)
+                    self.gameRecords = []
+                    self.recordsState = .failed
                 }
             }
         }
-
-        myGameRecordsListener = sub
-        listeners.append(sub)
     }
 
-    /// 自分の対局記録の購読を停止する
     func stopMyGameRecords() {
+        // remove後に届く旧セッションの通知も破棄する。
+        subscription = UUID()
         myGameRecordsListener?.remove()
         myGameRecordsListener = nil
-
         gameRecords = []
+        recordsState = .loading
     }
 
     /// 対局記録を追加する
