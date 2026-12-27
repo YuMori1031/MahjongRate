@@ -94,16 +94,19 @@ struct ScoreSheetView: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    .background(dismissArea)
                 }
+                .background(dismissArea)
 
                 if result.settlementRule != nil {
-                    Text("合計 \(enteredTotal, format: .number)点").monospacedDigit()
+                    Text("合計 \(enteredTotal, format: .number)点").monospacedDigit().allowsHitTesting(false)
                     if let message = validationMessage {
-                        Text(message).font(.caption).foregroundStyle(.orange)
+                        Text(message).font(.caption).foregroundStyle(.orange).allowsHitTesting(false)
                     }
                 }
 
                 Button("保存") {
+                    focusedField = nil
                     Task { await save() }
                 }
                 .padding()
@@ -114,6 +117,7 @@ struct ScoreSheetView: View {
                 .cornerRadius(10)
             }
             .padding()
+            .background(dismissArea)
             .onAppear {
                 seedInitialScores()
 
@@ -128,18 +132,19 @@ struct ScoreSheetView: View {
                     Button("キャンセル") { dismiss() }
                 }
             }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("閉じる") { focusedField = nil }
-                }
-            }
             .alert("エラー", isPresented: $showAlert) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(alertMessage)
             }
         }
+    }
+
+    /// 背景だけでタップを受け取り、別の点数欄へのフォーカス移動を妨げない。
+    private var dismissArea: some View {
+        Color.clear.contentShape(Rectangle())
+            .onTapGesture { focusedField = nil }
+            .accessibilityHidden(true)
     }
 
     /// プレイヤーごとの入力行を作る
@@ -184,12 +189,13 @@ struct ScoreSheetView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             Text(player.name)
+                .allowsHitTesting(false)
                 .font(.subheadline.weight(.semibold))
 
             HStack(spacing: 12) {
                 Picker("", selection: Binding(
                     get: { signSelection[pid] ?? true },
-                    set: { signSelection[pid] = $0 }
+                    set: { focusedField = nil; signSelection[pid] = $0 }
                 )) {
                     Text("+").tag(true)
                     Text("-").tag(false)
@@ -206,6 +212,7 @@ struct ScoreSheetView: View {
                         .frame(width: 90)
 
                     Text("00点")
+                        .allowsHitTesting(false)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -214,6 +221,7 @@ struct ScoreSheetView: View {
                 Spacer()
 
                 Button {
+                    focusedField = nil
                     isResting[pid, default: false].toggle()
                 } label: {
                     HStack(spacing: 6) {
@@ -233,6 +241,7 @@ struct ScoreSheetView: View {
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(.secondarySystemBackground))
+                .overlay(dismissArea)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
