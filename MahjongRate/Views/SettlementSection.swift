@@ -2,20 +2,25 @@ import SwiftUI
 
 /// 新規作成と編集で同じ精算条件を使用する。
 struct SettlementSection: View {
-    @Binding var rule: SettlementRule?
+    @Binding var draft: SettlementDraft
     let base: Int
     let players: Int
 
     var body: some View {
         Section("精算ルール") {
-            Toggle("戦ごとに精算", isOn: Binding(
-                get: { rule != nil },
-                set: { rule = $0 ? SettlementRule(returnPoints: base) : nil }
-            ))
-            if let binding = Binding($rule) {
-                RuleFields(rule: binding, base: base, players: players)
+            RuleFields(rule: $draft.values, base: base)
+            if draft.savedRule(base: base) != nil {
+                if players < draft.values.seats {
+                    Text("プレイヤーを\(draft.values.seats)人以上選択してください。")
+                        .foregroundStyle(.secondary)
+                }
+                Text("各戦の収支を合計します。同点の場合はウマを、同点首位の場合はオカも均等に分けます。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("ウマ・オカを解除して従来方式に戻す") {
+                    draft = SettlementDraft(base: base)
+                }
             } else {
-                Text("従来方式 · 参加した全戦の合計を千点単位に丸めて精算します。")
+                Text("ウマ・オカなし。参加した全戦の合計を千点単位に丸めます。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -25,7 +30,6 @@ struct SettlementSection: View {
 private struct RuleFields: View {
     @Binding var rule: SettlementRule
     let base: Int
-    let players: Int
 
     private var presets: [[Int]] {
         rule.seats == 3 ? [[0,0,0], [10,0,-10], [20,0,-20], [30,0,-30]] :
@@ -63,10 +67,5 @@ private struct RuleFields: View {
         if !rule.isValid {
             Text("ウマの合計を0にしてください。").foregroundStyle(.red)
         }
-        if players < rule.seats {
-            Text("プレイヤーを\(rule.seats)人以上選択してください。").foregroundStyle(.secondary)
-        }
-        Text("休みを除く各戦の得点を百点単位のまま精算します。同点は順位点を均等に分け、同点首位はオカも分けます。")
-            .font(.caption).foregroundStyle(.secondary)
     }
 }

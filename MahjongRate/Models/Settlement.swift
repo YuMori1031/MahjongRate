@@ -20,6 +20,23 @@ struct SettlementRule: Codable, Equatable {
     }
 }
 
+/// 編集中は値を保持し、画面の更新中に入力欄の参照先が消えないようにする。
+struct SettlementDraft {
+    var values: SettlementRule
+    private let preservePerGame: Bool
+
+    init(base: Int, existing: SettlementRule? = nil) {
+        values = existing ?? SettlementRule(returnPoints: base)
+        // 旧版ではウマ・オカなしでも各戦精算を選べた。編集だけで丸め方を変えない。
+        preservePerGame = existing != nil && values.returnPoints == base && values.uma.allSatisfy { $0 == 0 }
+    }
+
+    func savedRule(base: Int) -> SettlementRule? {
+        let hasBonus = values.returnPoints != base || values.uma.contains { $0 != 0 }
+        return preservePerGame || hasBonus ? values : nil
+    }
+}
+
 struct SettlementLine {
     let rank: Int
     let raw: Double
