@@ -31,7 +31,8 @@ struct EditGameResultView: View {
     @State private var date: Date
     /// 入力中のレート
     @State private var rate: Double
-    @State private var rule: SettlementRule?
+    @State private var draft: SettlementDraft
+    private var rule: SettlementRule? { draft.savedRule(base: basePoints) }
     /// 入力中の原点
     @State private var basePoints: Int
     /// 選択中のプレイヤーID一覧
@@ -73,7 +74,7 @@ struct EditGameResultView: View {
         _title = State(initialValue: initial.title)
         _date = State(initialValue: initial.date)
         _rate = State(initialValue: initial.rate)
-        _rule = State(initialValue: initial.settlementRule)
+        _draft = State(initialValue: SettlementDraft(base: initial.basePoints, existing: initial.settlementRule))
         _basePoints = State(initialValue: initial.basePoints)
         _selectedPlayerIDs = State(initialValue: initial.playerIDs)
     }
@@ -124,14 +125,14 @@ struct EditGameResultView: View {
                         }
                     }
 
-                    Picker(rule == nil ? "原点" : "持ち点", selection: $basePoints) {
+                    Picker("持ち点", selection: $basePoints) {
                         ForEach(basePointsOptions, id: \.self) { p in
                             Text("\(p)点").tag(p)
                         }
                     }
                 }
 
-                SettlementSection(rule: $rule, base: basePoints, players: selectedPlayerIDs.count)
+                SettlementSection(draft: $draft, base: basePoints, players: selectedPlayerIDs.count)
                 Text("ルールの変更は、この対局結果の全戦に適用されます。").font(.caption)
 
                 Section(header: Text("プレイヤー")) {

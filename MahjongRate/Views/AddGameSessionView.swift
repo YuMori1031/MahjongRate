@@ -24,7 +24,8 @@ struct AddGameSessionView: View {
     @State private var date: Date = Date()
     /// 入力中のレート
     @State private var rate: Double = 50.0
-    @State private var rule: SettlementRule?
+    @State private var draft: SettlementDraft = SettlementDraft(base: 25000)
+    private var rule: SettlementRule? { draft.savedRule(base: basePoints) }
     /// 入力中の原点
     @State private var basePoints: Int = 25000
 
@@ -102,7 +103,7 @@ struct AddGameSessionView: View {
 
                         HStack {
                             Image(systemName: "target").foregroundColor(.orange)
-                            Picker(rule == nil ? "原点" : "持ち点", selection: $basePoints) {
+                            Picker("持ち点", selection: $basePoints) {
                                 ForEach(pointsOptions, id: \.self) { p in
                                     Text("\(p)点").tag(p)
                                 }
@@ -112,7 +113,7 @@ struct AddGameSessionView: View {
                         }
                     }
 
-                    SettlementSection(rule: $rule, base: basePoints, players: selectedPlayerIDs.count)
+                    SettlementSection(draft: $draft, base: basePoints, players: selectedPlayerIDs.count)
 
                     Section(header: Text("プレイヤー")) {
                         if selectedPlayerIDs.isEmpty {
