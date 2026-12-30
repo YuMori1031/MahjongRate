@@ -8,65 +8,58 @@
 import GoogleMobileAds
 import AppTrackingTransparency
 import UserMessagingPlatform
-import Combine
+import UIKit
 
-/// AdMobの初期化と表示可否を管理するコントローラ
+extension AdmobController {
+    convenience init() {
+        self.init(client: GoogleAdConsentClient())
+    }
+}
+
+/// Google UMPとATTを利用する本番用の実装。
 @MainActor
-final class AdmobController: ObservableObject {
-    /// 広告を表示可能かどうか
-    @Published var canShowAds: Bool = false
-
-    /// パーソナライズ広告を許可するかどうか
-    var allowPersonalizedAds: Bool {
+private final class GoogleAdConsentClient: AdConsentClient {
+    private let hasValidConfiguration = AdConfiguration.current != nil
+    var canRequestAds: Bool { hasValidConfiguration && ConsentInformation.shared.canRequestAds }
+    var privacyOptionsRequired: Bool {
+        hasValidConfiguration && ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+    }
+    var allowsTracking: Bool {
         ATTrackingManager.trackingAuthorizationStatus == .authorized
     }
+    var isActive: Bool { hasValidConfiguration && UIApplication.shared.applicationState == .active }
 
-    private var didStartAds = false
-
-    /// 広告表示に必要な準備を行う
-    func prepare() async {
-        await requestIDFAMessageIfNeeded()
-        _ = await ATTrackingManager.requestTrackingAuthorization()
-        if !didStartAds {
-            didStartAds = true
-            await MobileAds.shared.start()
-        }
-
-        canShowAds = true
-    }
-
-    /// 同意フォームの取得を必要に応じて行う
-    private func requestIDFAMessageIfNeeded() async {
+    func updateConsent() async throws {
         let params = RequestParameters()
-
         #if DEBUG
-        // デバッグ時は同意状態をリセットして毎回フォームを表示できるようにする
-        ConsentInformation.shared.reset()
-        let debug = DebugSettings()
-        debug.testDeviceIdentifiers = ["SIMULATOR"]
-        params.debugSettings = debug
-        #endif
-
-        do {
-            try await ConsentInformation.shared.requestConsentInfoUpdate(with: params)
-        } catch {
-            return
+        // 同意リセット・EEA強制は明示的にテストを行う場合のみ。
+        if ProcessInfo.processInfo.arguments.contains("-UMPResetConsent") {
+            ConsentInformation.shared.reset()
         }
-
-        await presentFormIfRequired()
+        if ProcessInfo.processInfo.arguments.contains("-UMPForceEEA") {
+            let debug = DebugSettings()
+            debug.geography = .EEA
+            params.debugSettings = debug
+        }
+        #endif
+        try await ConsentInformation.shared.requestConsentInfoUpdate(with: params)
     }
 
-    /// 同意フォームを表示する
-    private func presentFormIfRequired() async {
-        guard
-            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-            let root = scene.windows.first?.rootViewController
-        else { return }
+    func presentRequiredForm() async throws {
+        // nilはUMPが最前面のViewControllerを選択する。
+        try await ConsentForm.loadAndPresentIfRequired(from: nil)
+    }
 
-        await withCheckedContinuation { cont in
-            ConsentForm.loadAndPresentIfRequired(from: root) { _ in
-                cont.resume()
-            }
-        }
+    func presentPrivacyOptions() async throws {
+        try await ConsentForm.presentPrivacyOptionsForm(from: nil)
+    }
+
+    func requestTrackingIfNeeded() async {
+        guard isActive, ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
+        _ = await ATTrackingManager.requestTrackingAuthorization()
+    }
+
+    func startAds() async {
+        await MobileAds.shared.start()
     }
 }

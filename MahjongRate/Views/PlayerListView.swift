@@ -7,11 +7,17 @@
 
 import SwiftUI
 import FirebaseFirestore
+import FirebaseAuth
 
 /// プレイヤー一覧の追加・削除を行う画面
 struct PlayerListView: View {
     /// 対象の記録ID
     let recordID: String
+    var ownerUID: String? = nil
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    private var canManage: Bool {
+        SubscriptionPermissions.paidOwner(uid: Auth.auth().currentUser?.uid, owner: ownerUID, state: subscription.state(for: Auth.auth().currentUser?.uid))
+    }
 
     /// 画面を閉じるための環境値
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +31,8 @@ struct PlayerListView: View {
     @State private var newPlayerName: String = ""
     /// 追加処理中かどうか
     @State private var isSavingAdd = false
+    @State private var isDeletingPlayer = false
+    @State private var submissionID = UUID().uuidString
 
     /// エラー表示の状態
     @State private var showAlert = false
@@ -34,6 +42,10 @@ struct PlayerListView: View {
     @State private var pendingDeletePlayer: Player? = nil
     /// 削除確認アラート表示フラグ
     @State private var isShowingDeleteConfirm = false
+    @State private var pendingRenamePlayer: Player?
+    @State private var revisedPlayerName = ""
+    @State private var isShowingRename = false
+    @State private var isRenaming = false
 
     /// Firestore の読み書きを行う窓口
     private let storage = FirestoreStorage()
@@ -50,25 +62,32 @@ struct PlayerListView: View {
 
     /// 追加できるかどうか
     private var canAddPlayer: Bool {
-        !trimmedNewName.isEmpty && !isSavingAdd && !isPreview && allPlayers.count < 10
+        canManage && CatalogTransactionStore.validText(trimmedNewName) && !isSavingAdd && !isDeletingPlayer && !isRenaming && !isPreview
     }
 
     /// 画面の本体
     var body: some View {
         List {
             Section(header: Text("新規プレイヤーを追加")) {
+                if !canManage { SubscriptionPermissionNotice(ownerUID: ownerUID) }
                 HStack {
                     TextField("名前", text: $newPlayerName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
+                        .disabled(!canManage || isSavingAdd || isDeletingPlayer)
 
-                    Button("追加") {
+                    Button(isSavingAdd ? "追加中…" : "追加") {
                         Task { await addNewPlayer() }
                     }
                     .disabled(!canAddPlayer)
                 }
 
-                if allPlayers.count >= 10 {
+                if trimmedNewName.unicodeScalars.count > 200 {
+                    Text("名前は200文字以内にしてください。")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                if allPlayers.filter { !$0.isArchived }.count >= 10 {
                     Text("プレイヤーは最大10人まで登録できます。")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -76,15 +95,19 @@ struct PlayerListView: View {
             }
 
             Section(header: Text("登録プレイヤー")) {
-                if allPlayers.isEmpty {
+                if allPlayers.filter({ !$0.isArchived }).isEmpty {
                     Text("プレイヤーがまだ登録されていません。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 } else {
-                    ForEach(allPlayers) { p in
+                    ForEach(allPlayers.filter { !$0.isArchived }) { p in
                         HStack {
                             Text(p.name)
                             Spacer()
+                            Button { beginRename(p) } label: { Image(systemName: "pencil") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("名前を変更")
+                                .disabled(!canManage)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button {
@@ -96,17 +119,35 @@ struct PlayerListView: View {
                                 Label("削除", systemImage: "trash")
                             }
                             .tint(.red)
-                            .disabled(isPreview)
+                            .disabled(!canManage || isPreview || isSavingAdd || isDeletingPlayer)
                         }
                     }
+                }
+            }
+            if allPlayers.contains(where: { $0.isArchived }) {
+                Section("過去のプレイヤー") {
+                    ForEach(allPlayers.filter { $0.isArchived }) { p in
+                        HStack {
+                            Text(p.name)
+                            Spacer()
+                            Button { beginRename(p) } label: { Image(systemName: "pencil") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("名前を変更")
+                                .disabled(!canManage)
+                        }
+                    }
+                    Text("名前だけ変更できます。過去の履歴と得点は保持されます。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
         .navigationTitle("プレイヤー一覧")
         .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(isSavingAdd || isDeletingPlayer)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("閉じる") { dismiss() }
+                    .disabled(isSavingAdd || isDeletingPlayer)
             }
         }
         .task {
@@ -125,6 +166,14 @@ struct PlayerListView: View {
         } message: {
             Text(alertMessage)
         }
+        .alert("名前を変更", isPresented: $isShowingRename) {
+            TextField("表示名・匿名名", text: $revisedPlayerName)
+            Button("キャンセル", role: .cancel) { pendingRenamePlayer = nil }
+            Button("保存") { Task { await renameSelectedPlayer() } }
+                .disabled(!CatalogTransactionStore.validText(revisedPlayerName.trimmingCharacters(in: .whitespacesAndNewlines)))
+        } message: {
+            Text("名前だけを変更し、対局履歴の参照や得点は変更しません。個人情報を削除する場合は匿名名に変更してください。")
+        }
         .alert("このプレイヤーを削除しますか？", isPresented: $isShowingDeleteConfirm) {
             Button("キャンセル", role: .cancel) {}
             Button("削除", role: .destructive) {
@@ -134,7 +183,7 @@ struct PlayerListView: View {
             }
         } message: {
             if let player = pendingDeletePlayer {
-                Text("「\(player.name)」を削除します。")
+                Text("「\(player.name)」を一覧から削除します。既存記録の参照情報は保持します。")
             }
         }
     }
@@ -149,48 +198,53 @@ struct PlayerListView: View {
     }
 
     /// 新規プレイヤーを追加する
+    @MainActor
     private func addNewPlayer() async {
-        guard !isPreview else { return }
-
+        guard canAddPlayer else { return }
         let name = trimmedNewName
-        guard !name.isEmpty else { return }
-        guard allPlayers.count < 10 else {
-            alertMessage = "プレイヤーは最大10人まで登録できます。"
-            showAlert = true
-            return
-        }
-
         isSavingAdd = true
         defer { isSavingAdd = false }
 
         do {
-            if allPlayers.contains(where: { $0.name == name }) {
-                alertMessage = "同じ名前のプレイヤーがすでに存在します。"
-                showAlert = true
-                return
-            }
-
-            _ = try await storage.addPlayer(to: recordID, name: name)
+            _ = try await storage.addPlayer(to: recordID, name: name, submissionID: submissionID)
             newPlayerName = ""
+            submissionID = UUID().uuidString
         } catch {
             alertMessage = "追加に失敗しました: \(error.localizedDescription)"
             showAlert = true
         }
     }
 
-    /// 既存プレイヤーを削除する
-    private func deletePlayer(_ p: Player) async {
-        guard !isPreview else { return }
-        guard let id = p.id else { return }
+    private func beginRename(_ player: Player) {
+        guard canManage, !isPreview, !isSavingAdd, !isDeletingPlayer, !isRenaming else { return }
+        pendingRenamePlayer = player
+        revisedPlayerName = player.name
+        isShowingRename = true
+    }
+
+    @MainActor private func renameSelectedPlayer() async {
+        guard canManage, let id = pendingRenamePlayer?.id, !isRenaming else { return }
+        isRenaming = true
+        defer { isRenaming = false; pendingRenamePlayer = nil }
         do {
-            if try await storage.hasScores(for: recordID, playerID: id) {
-                alertMessage = "このプレイヤーはスコアが登録されているため削除できません。関連する対局結果を削除してください。"
-                showAlert = true
-                return
-            }
+            try await storage.updatePlayer(in: recordID, playerID: id, name: revisedPlayerName)
+        } catch {
+            alertMessage = "名前の変更に失敗しました: \(error.localizedDescription)"
+            showAlert = true
+        }
+    }
+
+    /// 既存プレイヤーを削除する
+    @MainActor
+    private func deletePlayer(_ p: Player) async {
+        guard canManage, !isPreview else { return }
+        guard !isSavingAdd, !isDeletingPlayer, let id = p.id, !p.isArchived else { return }
+        isDeletingPlayer = true
+        defer { isDeletingPlayer = false }
+        do {
             try await storage.deletePlayer(in: recordID, playerID: id)
         } catch {
-            alertMessage = "削除に失敗しました。しばらくしてから再試行してください。"
+            alertMessage = "削除に失敗しました: \(error.localizedDescription)"
             showAlert = true
         }
     }
@@ -200,4 +254,5 @@ struct PlayerListView: View {
     NavigationStack {
         PlayerListView(recordID: "preview-record")
     }
+    .environmentObject(SubscriptionEntitlementReader())
 }

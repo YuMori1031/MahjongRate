@@ -1,0 +1,130 @@
+{
+  "appPolicies": {
+    "eula": "",
+    "policies": []
+  },
+  "identifier": "26B7A397-DB4F-4F01-B498-EDD56D8C7C04",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_locale": "ja_JP",
+    "_storefront": "JPN",
+    "_askToBuyEnabled": false,
+    "_disableDialogs": false,
+    "_failTransactionsEnabled": false,
+    "_storeKitErrors": []
+  },
+  "subscriptionBundleGroups": [],
+  "subscriptionGroups": [
+    {
+      "id": "D62E0D76-7686-4014-9D6A-5EA596C64A8C",
+      "localizations": [
+        {
+          "description": "雀レート管理者プラン",
+          "displayName": "管理者プラン",
+          "locale": "ja"
+        }
+      ],
+      "name": "MahjongRate Admin",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "billingPlans": [
+            {
+              "billingPlanType": "BILLED_UPFRONT",
+              "commitmentDisplayPrice": "500",
+              "displayPrice": "500",
+              "internalID": "B3AD31DC",
+              "isEnabled": true
+            }
+          ],
+          "codeOffers": [],
+          "displayPrice": "500",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "F99AF9EC-947B-453A-928F-527D266CF1A1",
+          "introductoryOffer": {
+            "billingPlanType": "BILLED_UPFRONT",
+            "internalID": "E8062FB1-0AEF-42A8-8546-9C526453D9E6",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          },
+          "introductoryOffers": [
+            {
+              "billingPlanType": "BILLED_UPFRONT",
+              "internalID": "E8062FB1-0AEF-42A8-8546-9C526453D9E6",
+              "numberOfPeriods": 1,
+              "paymentMode": "free",
+              "subscriptionPeriod": "P1W"
+            }
+          ],
+          "localizations": [
+            {
+              "description": "雀レートの管理者機能・広告なし",
+              "displayName": "月額",
+              "locale": "ja"
+            }
+          ],
+          "productID": "dev.yumori.MahjongRate.subscription.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "monthly",
+          "subscriptionGroupID": "D62E0D76-7686-4014-9D6A-5EA596C64A8C",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "billingPlans": [
+            {
+              "billingPlanType": "BILLED_UPFRONT",
+              "commitmentDisplayPrice": "5000",
+              "displayPrice": "5000",
+              "internalID": "0BB67DD4",
+              "isEnabled": true
+            }
+          ],
+          "codeOffers": [],
+          "displayPrice": "5000",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "A1ED2127-431A-4E13-AB8C-679057BE16F3",
+          "introductoryOffer": {
+            "billingPlanType": "BILLED_UPFRONT",
+            "internalID": "03DCFB66-6F51-4707-B8D7-DC4B3B122A88",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          },
+          "introductoryOffers": [
+            {
+              "billingPlanType": "BILLED_UPFRONT",
+              "internalID": "03DCFB66-6F51-4707-B8D7-DC4B3B122A88",
+              "numberOfPeriods": 1,
+              "paymentMode": "free",
+              "subscriptionPeriod": "P1W"
+            }
+          ],
+          "localizations": [
+            {
+              "description": "雀レートの管理者機能・広告なし",
+              "displayName": "年額",
+              "locale": "ja"
+            }
+          ],
+          "productID": "dev.yumori.MahjongRate.subscription.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "yearly",
+          "subscriptionGroupID": "D62E0D76-7686-4014-9D6A-5EA596C64A8C",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        }
+      ]
+    }
+  ],
+  "subscriptionSuiteGroups": [],
+  "version": {
+    "major": 6,
+    "minor": 3
+  }
+}

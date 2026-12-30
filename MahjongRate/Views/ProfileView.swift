@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 struct ProfileView: View {
     /// プロフィール編集の状態を保持するViewModel
     @StateObject private var vm: ProfileViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 既定のViewModelで初期化する
     init() {
@@ -38,7 +39,7 @@ struct ProfileView: View {
                     Spacer()
                     avatarView
                         .onTapGesture {
-                            vm.showingSourceSheet = true
+                            if !vm.isSaving { vm.showingSourceSheet = true }
                         }
                     Spacer()
                 }
@@ -104,16 +105,47 @@ struct ProfileView: View {
             vm.onAppear()
         }
 
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { vm.refreshPhotoAvailability() }
+        }
+
         .onChange(of: vm.selectedItem) { _, newItem in
             vm.handleSelectedItemChange(newItem)
         }
 
         .sheet(isPresented: $vm.showingSourceSheet) {
-            VStack(spacing: 20) {
+            ScrollView {
+            VStack(spacing: 16) {
                 Text("画像の選択方法")
                     .font(.headline)
                     .padding(.top, 12)
 
+                Text("固定アバターなら写真の安全確認は不要です。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
+                    ForEach(PresetAvatar.allCases) { avatar in
+                        Button {
+                            vm.selectAvatar(avatar)
+                        } label: {
+                            VStack(spacing: 4) {
+                                PresetAvatarView(avatar: avatar)
+                                    .frame(width: 54, height: 54)
+                                Text(avatar.label).font(.caption2)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("presetAvatar.\(avatar.rawValue)")
+                    }
+                }
+                if vm.profileAvatar != nil {
+                    Button("アバターを解除して以前の写真に戻す") { vm.selectAvatar(nil) }
+                        .font(.footnote)
+                }
+                Divider()
+                Text("写真は端末で安全性が確認できる場合のみ設定できます。確認できない場合は固定アバターを選んでください。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if vm.photoUploadAvailable {
                 Button {
                     vm.chooseFromPhotos()
                 } label: {
@@ -134,6 +166,12 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.bordered)
 
+                } else {
+                    Label("写真の安全確認が利用できないため、固定アバターを選択してください。", systemImage: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button(role: .destructive) {
                     vm.markImageForDeletion()
                 } label: {
@@ -153,7 +191,9 @@ struct ProfileView: View {
                 .padding(.bottom, 12)
             }
             .padding(.horizontal, 16)
-            .presentationDetents([.height(400)])
+            }
+            .onAppear { vm.refreshPhotoAvailability() }
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
 
@@ -183,7 +223,9 @@ struct ProfileView: View {
     /// プロフィール画像の表示
     private var avatarView: some View {
         Group {
-            if let uiImage = vm.selectedImage ?? vm.profileImage {
+            if let avatar = vm.displayedAvatar {
+                PresetAvatarView(avatar: avatar)
+            } else if !vm.isImageMarkedForDeletion, let uiImage = vm.selectedImage ?? vm.profileImage {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()

@@ -41,13 +41,23 @@ MahjongRate/Config/Release.xcconfig （本番用）
 
 ---
 
-### 4. Firebase Functions をデプロイ
-※ Functions のソースは `FirebaseFunctions/` 配下
+### 4. Firebase のローカル検証（実環境へのデプロイは行わない）
+
+Node.js 24 と Firebase CLI を用意し、リポジトリ直下で実行します。
 
 ```bash
-cd FirebaseFunctions
-firebase deploy --only functions
+npm --prefix FirebaseFunctions ci
+npm --prefix FirebaseFunctions run lint
+npm --prefix FirebaseFunctions run build
+firebase emulators:start --project demo-mahjongrate-subscription --only auth,firestore,storage,functions
 ```
+
+実際の認証情報、Apple IAP秘密鍵、環境別設定はバージョン管理対象外です。
+テスト用のローカル設定は、本番環境へ接続されないことを確認してから用意してください。
+
+**実環境への展開は別途承認・移行計画が必要です。** 旧版の動作を壊す厳格なアクセス制御と購入権利確認を含むため、自動・一括デプロイはしません。
+特に `firestore.indexes.json` は必要な索引のドラフトです。対象プロジェクトを明示し、既存索引を比較・統合したうえで、削除や上書きがないことを確認してください。追加索引が READY になり、対象の Functions と実クライアントの検証が完了してから Rules 切替を判断します。Apple のサーバー検証用設定・秘密鍵は Firebase Secret Manager に限定し、秘密鍵をリポジトリへ置かないでください。
+既存スケジューラ・データ・Storage Rules を不用意に変更しないでください。
 
 ---
 
@@ -152,3 +162,11 @@ GitHub
 <img width="300" src="https://github.com/user-attachments/assets/69df0dd1-77bd-416b-a7f8-bb0147407eae" />
 <img width="300" src="https://github.com/user-attachments/assets/2857967e-1b2d-4f4f-951c-8adacb4995cd" />
 <img width="300" src="https://github.com/user-attachments/assets/676e0590-5da8-4d20-9167-2ce3ae69f69c" />
+
+---
+
+## 2.0.0 開発候補の補足
+
+- StoreKit 2 のサブスクリプションと、Apple の署名検証を使用したサーバー側の権利確認を準備しています。公開・審査通過や実購入の完了を示すものではありません。
+- `Tests/`、`FirebaseFunctions/tests/` の検証は合成データを使用するローカル専用です。既存の移行・旧版回帰資料も保存していますが、過去の資料や旧Rules用テストを現行版の配備手順・合格証明として扱わないでください。
+- `Tests/Subscriptions-LOCAL-ONLY.storekit` はローカル開発専用であり、実際のStoreKit Sandboxや本番の購入ではありません。

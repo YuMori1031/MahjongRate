@@ -1,0 +1,403 @@
+// ISOLATED review bridge only. Do not deploy as final rules.
+// Legacy reads retain old invite/member queries. QA data is synthetic only.
+// Disjoint auth domains; both matching allow expressions may be evaluated.
+rules_version = '2';
+service cloud.firestore {
+  // Legacy scope; no QA claims or allowlisted UID, no QA record writes.
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function unlocked(uid) {
+      return !exists(/databases/$(database)/documents/accountDeletionLocks/$(uid));
+    }
+    function reviewAccount(uid) {
+      return exists(/databases/$(database)/documents/reviewQAAccounts/$(uid));
+    }
+    function active() {
+      return signedIn() && request.auth.token.email_verified == true
+        && request.auth.token.get('reviewQA', false) == false
+        && !reviewAccount(request.auth.uid) && unlocked(request.auth.uid);
+    }
+    function recordPath(r) {
+      return /databases/$(database)/documents/gameRecords/$(r);
+    }
+    function legacyRecord(r) {
+      return !exists(/databases/$(database)/documents/reviewQARecords/$(r))
+        && get(recordPath(r)).data.get('reviewQA', false) == false;
+    }
+    function recordUnlocked(r) {
+      return !exists(/databases/$(database)/documents/recordDeletionLocks/$(r));
+    }
+    function member(r) {
+      return active() && legacyRecord(r) && request.auth.uid in get(recordPath(r)).data.memberIDs;
+    }
+    function owner(r) {
+      return member(r) && get(recordPath(r)).data.createdBy == request.auth.uid;
+    }
+    function open(r) {
+      return legacyRecord(r) && recordUnlocked(r)
+        && !('deletingBy' in get(recordPath(r)).data);
+    }
+    function writable(r) { return member(r) && open(r); }
+    function ownImagePath(uid, data) {
+      return !('iconPath' in data) || data.iconPath == null
+        || data.iconPath == 'profileImages/' + uid + '.jpg'
+        || data.iconPath == 'profileImages/' + uid + '.jpeg'
+        || data.iconPath == 'profileImages/' + uid + '.png';
+    }
+    function appendMember(r, before, after) {
+      let target = after.memberIDs[after.memberIDs.size() - 1];
+      let pending = /databases/$(database)/documents/gameRecords/$(r)/pendingMembers/$(target);
+      return request.auth.uid == before.createdBy
+        && after.createdBy == before.createdBy
+        && after.memberIDs.size() == before.memberIDs.size() + 1
+        && after.memberIDs == before.memberIDs.concat([target])
+        && !(target in before.memberIDs)
+        && unlocked(target) && !reviewAccount(target)
+        && exists(pending) && get(pending).data.memberID == target
+        && !existsAfter(pending);
+    }
+    function removeMember(before, after) {
+      return after.memberIDs.size() + 1 == before.memberIDs.size()
+        && after.memberIDs.size() > 0
+        && after.memberIDs.toSet().size() == after.memberIDs.size()
+        && after.memberIDs.toSet().difference(before.memberIDs.toSet()).size() == 0
+        && after.createdBy in after.memberIDs
+        && ((request.auth.uid == before.createdBy
+          && ((request.auth.uid in after.memberIDs && after.createdBy == before.createdBy)
+            || (!(request.auth.uid in after.memberIDs)
+              && after.createdBy == after.memberIDs[0] && unlocked(after.createdBy) && !reviewAccount(after.createdBy))))
+          || (request.auth.uid != before.createdBy
+            && !(request.auth.uid in after.memberIDs)
+            && after.createdBy == before.createdBy));
+    }
+    function membershipChanged(r) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['memberIDs','createdBy','updatedAt'])
+        && after.memberIDs is list && before.memberIDs is list
+        && (appendMember(r, before, after) || removeMember(before, after));
+    }
+    match /members/{uid} {
+      // v1.0.0 unfiltered all-members lookup/subscription remains necessary.
+      allow get, list: if active();
+      allow create: if active() && request.auth.uid == uid
+        && !('avatarID' in request.resource.data) && ownImagePath(uid, request.resource.data);
+      allow update: if active() && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['avatarID'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['iconPath'])
+          || ownImagePath(uid, request.resource.data));
+      allow delete: if active() && request.auth.uid == uid;
+    }
+    match /gameRecords/{r} {
+      // v1.0.0 invite lookup before membership cannot be confined by query rules.
+      allow get, list: if active();
+      allow create: if active() && recordUnlocked(r)
+        && !exists(/databases/$(database)/documents/reviewQARecords/$(r))
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.memberIDs == [request.auth.uid]
+        && !request.resource.data.keys().hasAny(['deletingBy','catalogRevision','reviewQA']);
+      allow update: if writable(r)
+        && (membershipChanged(r)
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','catalogRevision'])
+          || (owner(r) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','updatedAt'])));
+      allow delete: if writable(r) && owner(r) && resource.data.memberIDs == [request.auth.uid];
+      match /pendingMembers/{uid} {
+        allow get: if active() && legacyRecord(r) && (request.auth.uid == uid || owner(r));
+        allow list: if owner(r);
+        allow create, update: if active() && open(r) && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['memberID','requestedAt'])
+          && request.resource.data.memberID == uid;
+        allow delete: if owner(r) && open(r);
+      }
+      match /players/{p} {
+        allow get, list: if member(r);
+        allow create, update, delete: if writable(r);
+      }
+      match /gameResults/{s} {
+        allow get, list: if member(r);
+        allow create, update, delete: if writable(r);
+        match /gameRounds/{n} {
+          allow get, list: if member(r);
+          allow create, update, delete: if writable(r);
+          match /scores/{p} {
+            allow get, list: if member(r);
+            allow create, update, delete: if writable(r);
+          }
+        }
+      }
+    }
+    // v1.0.0 uses collectionGroup("scores") filtered by record/player.
+    // Association is provable via its gameRecordID equality; no write via this match.
+    match /{path=**}/scores/{p} {
+      allow get, list: if resource.data.gameRecordID is string
+        && member(resource.data.gameRecordID);
+    }
+    // accountDeletionLocks, recordDeletionLocks, inviteCodeReservations,
+    // inviteAttempts, unknown root/child collections explicitly have no client grant.
+  }
+
+  // Subscription review scope (disjoint from legacy).
+  match /databases/{database}/documents {
+    function verifiedUnlocked() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && !exists(/databases/$(database)/documents/accountDeletionLocks/$(request.auth.uid));
+    }
+    function listedQA() {
+      return exists(/databases/$(database)/documents/reviewQAAccounts/$(request.auth.uid));
+    }
+    function ordinary() {
+      return false;
+    }
+    function review() {
+      return verifiedUnlocked() && request.auth.token.get('reviewQA', false) == true && listedQA();
+    }
+    function activeUser() { return ordinary() || review(); }
+    function recordPath(r) {
+      return /databases/$(database)/documents/gameRecords/$(r);
+    }
+    function resultPath(r, s) {
+      return /databases/$(database)/documents/gameRecords/$(r)/gameResults/$(s);
+    }
+    function roundPath(r, s, n) {
+      return /databases/$(database)/documents/gameRecords/$(r)/gameResults/$(s)/gameRounds/$(n);
+    }
+    // Existing ordinary query is membership-only; server must ensure QA roots
+    // never contain ordinary UIDs and ordinary roots never contain allowlisted QA UIDs.
+    // QA query additionally requires reviewQA == true, as marker exists cannot
+    // be proven by a Firestore list query.
+    function listMember(data) {
+      return request.auth != null && request.auth.uid in data.memberIDs
+        && (ordinary() || (review() && data.get('reviewQA', false) == true));
+    }
+    function member(r) {
+      let data = get(recordPath(r)).data;
+      let marker = /databases/$(database)/documents/reviewQARecords/$(r);
+      return request.auth != null && request.auth.uid in data.memberIDs
+        && ((ordinary() && data.get('reviewQA', false) == false && !exists(marker))
+          || (review() && data.get('reviewQA', false) == true && exists(marker)));
+    }
+    function owner(r) {
+      return member(r) && get(recordPath(r)).data.createdBy == request.auth.uid;
+    }
+    function writable(r) {
+      return member(r) && !('deletingBy' in get(recordPath(r)).data);
+    }
+    // Entitlement is written only by an independently verified server.
+    // No client can establish subscription state or extend its expiry.
+    function paidData(d, uid) {
+      return d.keys().hasOnly(['schemaVersion','uid','status','validUntil','verifiedAt'])
+        && d.schemaVersion == 1 && d.uid == uid
+        && d.status in ['active','grace']
+        && d.validUntil is timestamp && d.verifiedAt is timestamp
+        && d.verifiedAt > timestamp.date(1970,1,1)
+        && d.verifiedAt <= request.time && d.verifiedAt <= d.validUntil
+        && request.time < d.validUntil;
+    }
+    function paid(uid) {
+      return (ordinary() && paidData(get(/databases/$(database)/documents/subscriptionEntitlements/$(uid)).data, uid))
+        || (review() && paidData(get(/databases/$(database)/documents/reviewSubscriptionEntitlements/$(uid)).data, uid));
+    }
+    function paidOwner(r) {
+      return owner(r) && paid(request.auth.uid);
+    }
+    function owns(data) {
+      return data.get('createdBy', '') == request.auth.uid;
+    }
+    function resultAuthor(r, s) {
+      return owns(get(resultPath(r,s)).data);
+    }
+    function roundAuthor(r, s, n) {
+      return resultAuthor(r,s) && owns(get(roundPath(r,s,n)).data);
+    }
+    // Paid deletion is server-only. Persistent markers prohibit ID revival.
+    function resultWritable(r,s) {
+      return writable(r)
+        && !exists(/databases/$(database)/documents/gameRecords/$(r)/resultDeletionLocks/$(s));
+    }
+    function roundWritable(r,s,n) {
+      return resultWritable(r,s)
+        && !exists(/databases/$(database)/documents/gameRecords/$(r)/roundDeletionLocks/$(s)/rounds/$(n));
+    }
+    function text(value, max) {
+      return value is string && value.size() > 0 && value.size() <= max;
+    }
+    function safeIconPath(uid, data) {
+      return !('iconPath' in data) || data.iconPath == null
+        || data.iconPath == 'profileImages/' + uid + '.jpg'
+        || data.iconPath == 'profileImages/' + uid + '.jpeg'
+        || data.iconPath == 'profileImages/' + uid + '.png';
+    }
+    function ownProfile(uid) {
+      return activeUser() && request.auth.uid == uid;
+    }
+    // The owner may read only their own minimal status for UI. All writes
+    // and cross-user access are denied; server verification is authoritative.
+    match /subscriptionEntitlements/{uid} {
+      allow get: if ordinary() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+    match /reviewSubscriptionEntitlements/{uid} {
+      allow get: if review() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+    match /members/{uid} {
+      // メールを含む個人文書は本人のみ。記録内表示は Callable のみ。
+      allow get: if ownProfile(uid);
+      allow create: if ownProfile(uid)
+        && request.resource.data.keys().hasOnly(['name','email','iconURL','iconPath'])
+        && text(request.resource.data.name, 200)
+        && safeIconPath(uid, request.resource.data);
+      allow update: if ownProfile(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','email','iconURL','iconPath'])
+        && text(request.resource.data.name, 200)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['iconPath'])
+          || safeIconPath(uid, request.resource.data));
+    }
+    function validPlayerID(value) {
+      return value is string && value.matches('^[^/]{1,128}$')
+        && value != '.' && value != '..';
+    }
+    function validRoster(ids) {
+      return ids is list && ids.size() > 0 && ids.size() <= 10
+        && ids.toSet().size() == ids.size()
+        && validPlayerID(ids[0])
+        && (ids.size() < 2 || validPlayerID(ids[1]))
+        && (ids.size() < 3 || validPlayerID(ids[2]))
+        && (ids.size() < 4 || validPlayerID(ids[3]))
+        && (ids.size() < 5 || validPlayerID(ids[4]))
+        && (ids.size() < 6 || validPlayerID(ids[5]))
+        && (ids.size() < 7 || validPlayerID(ids[6]))
+        && (ids.size() < 8 || validPlayerID(ids[7]))
+        && (ids.size() < 9 || validPlayerID(ids[8]))
+        && (ids.size() < 10 || validPlayerID(ids[9]));
+    }
+    function validUma(n) {
+      return n is int && n >= -100 && n <= 100;
+    }
+    function validSettlement(data) {
+      let rule = data.get('settlementRule', null);
+      return rule == null || (rule is map && rule.keys().hasOnly(['returnPoints','uma'])
+        && rule.returnPoints is int && rule.returnPoints >= 0 && rule.returnPoints <= 1000000
+        && rule.uma is list && (rule.uma.size() == 3 || rule.uma.size() == 4)
+        && data.playerIDs.size() >= rule.uma.size()
+        && validUma(rule.uma[0]) && validUma(rule.uma[1]) && validUma(rule.uma[2])
+        && ((rule.uma.size() == 3 && rule.uma[0] + rule.uma[1] + rule.uma[2] == 0)
+          || (rule.uma.size() == 4 && validUma(rule.uma[3])
+            && rule.uma[0] + rule.uma[1] + rule.uma[2] + rule.uma[3] == 0)));
+    }
+    function validResult(r, data) {
+      return data.gameRecordID == r && text(data.title, 200)
+        && data.date is timestamp && data.rate is number && data.rate >= 0 && data.rate <= 1000000
+        && data.basePoints is int && data.basePoints >= 0 && data.basePoints <= 1000000
+        && validSettlement(data) && validRoster(data.playerIDs);
+    }
+    // 対局参加者とプレイヤー一覧の変更を同じ親revisionで調停する。
+    function catalogChanged(r) {
+      return getAfter(recordPath(r)).data.catalogRevision is string
+        && getAfter(recordPath(r)).data.catalogRevision.size() == 36
+        && getAfter(recordPath(r)).data.catalogRevision
+          != get(recordPath(r)).data.get('catalogRevision','');
+    }
+    function revisionChanged(r,s) {
+      return existsAfter(resultPath(r,s))
+        && getAfter(resultPath(r,s)).data.roundWriteRevision is string
+        && getAfter(resultPath(r,s)).data.roundWriteRevision.size() == 36
+        && getAfter(resultPath(r,s)).data.roundWriteRevision
+           != get(resultPath(r,s)).data.get('roundWriteRevision','');
+    }
+    function roundRevisionChanged(r,s,n) {
+      return existsAfter(roundPath(r,s,n))
+        && getAfter(roundPath(r,s,n)).data.scoreRevision is string
+        && getAfter(roundPath(r,s,n)).data.scoreRevision.size() == 36
+        && (!exists(roundPath(r,s,n))
+          || getAfter(roundPath(r,s,n)).data.scoreRevision
+              != get(roundPath(r,s,n)).data.get('scoreRevision',''));
+    }
+    function validRound(r,s,data) {
+      return data.gameRecordID == r && data.gameResultID == s
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 20
+        && data.scoreRevision is string && data.scoreRevision.size() == 36
+        && (!('playerIDs' in data) || (validRoster(data.playerIDs)
+            && data.playerIDs.toSet().hasOnly(getAfter(resultPath(r,s)).data.playerIDs.toSet())));
+    }
+    function validScore(r,s,n,p,data) {
+      return data.gameRecordID == r && data.gameResultID == s
+        && data.gameRoundID == n && data.playerID is string && data.points is int
+        && data.points >= -92233720368547758 && data.points <= 92233720368547758
+        && data.isResting is bool && (!data.isResting || data.points == 0)
+        && data.playerID in getAfter(resultPath(r,s)).data.playerIDs
+        && (!('playerIDs' in getAfter(roundPath(r,s,n)).data)
+          || data.playerID in getAfter(roundPath(r,s,n)).data.playerIDs);
+    }
+    match /gameRecords/{r} {
+      allow get: if member(r);
+      allow list: if listMember(resource.data);
+      // 作成・参加・退会・メンバー変更・記録削除はサーバーで検証する。
+      allow update: if writable(r)
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt'])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','catalogRevision'])
+            && request.resource.data.catalogRevision is string && request.resource.data.catalogRevision.size() == 36
+            && request.resource.data.catalogRevision != resource.data.get('catalogRevision',''))
+          || (paidOwner(r)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','updatedAt'])
+            && text(request.resource.data.title, 200)));
+      match /pendingMembers/{uid} {
+        allow get, list: if owner(r);
+      }
+      match /players/{p} {
+        allow get, list: if member(r);
+        allow create: if writable(r) && paidOwner(r) && catalogChanged(r)
+          && request.resource.data.keys().hasOnly(['name','createdAt','archived'])
+          && (!('archived' in request.resource.data) || request.resource.data.archived == false)
+          && text(request.resource.data.name, 200);
+        allow update: if writable(r) && paidOwner(r) && catalogChanged(r)
+          && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+            && text(request.resource.data.name, 200))
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived'])
+              && request.resource.data.archived == true && resource.data.get('archived',false) == false));
+        // 既存対局から参照されるIDは物理削除しない。通常削除はcatalog transactionで退避する。
+        allow delete: if false;
+      }
+      match /gameResults/{s} {
+        allow get, list: if member(r);
+        allow create: if resultWritable(r,s) && catalogChanged(r)
+          && request.resource.data.keys().hasOnly(['gameRecordID','title','date','rate','basePoints','settlementRule','playerIDs','updatedAt','roundWriteRevision','createdBy'])
+          && owns(request.resource.data)
+          && validResult(r, request.resource.data);
+        allow update: if resultWritable(r,s) && (owns(resource.data) || paidOwner(r))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','date','rate','basePoints','settlementRule','playerIDs','updatedAt','roundWriteRevision'])
+          && validResult(r, request.resource.data)
+          && (request.resource.data.playerIDs == resource.data.playerIDs
+            || (catalogChanged(r) && revisionChanged(r,s)));
+        // Server Callable performs bounded atomic child/parent deletion.
+        allow delete: if false;
+        match /gameRounds/{n} {
+          allow get, list: if member(r);
+          allow create: if roundWritable(r,s,n) && (resultAuthor(r,s) || paidOwner(r))
+            && owns(request.resource.data) && revisionChanged(r,s)
+            && validRound(r,s,request.resource.data);
+          allow update: if roundWritable(r,s,n)
+            && ((resultAuthor(r,s) && owns(resource.data)) || paidOwner(r))
+            && request.resource.data.get('createdBy','') == resource.data.get('createdBy','')
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy'])
+            && revisionChanged(r,s) && validRound(r,s,request.resource.data);
+          allow delete: if false;
+          match /scores/{p} {
+            allow get, list: if member(r);
+            allow create: if roundWritable(r,s,n)
+              && ((resultAuthor(r,s) && owns(getAfter(roundPath(r,s,n)).data))
+                  || paidOwner(r))
+              && revisionChanged(r,s) && roundRevisionChanged(r,s,n)
+              && request.resource.data.playerID == p && validScore(r,s,n,p,request.resource.data);
+            allow update: if roundWritable(r,s,n) && (roundAuthor(r,s,n) || paidOwner(r))
+              && revisionChanged(r,s) && roundRevisionChanged(r,s,n)
+              && request.resource.data.playerID == resource.data.playerID
+              && validScore(r,s,n,p,request.resource.data);
+            allow delete: if false;
+          }
+        }
+      }
+    }
+    // ロック・招待試行カウント等はサーバー専用。未知のパスも既定拒否。
+  }
+}

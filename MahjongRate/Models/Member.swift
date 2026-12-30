@@ -20,4 +20,6 @@ struct Member: Identifiable, Codable, Hashable {
     var iconURL: String?
     /// ストレージ内のパス
     var iconPath: String?
+    /// 固定アバターID（旧ユーザーのフィールドなしは通常写真）
+    var avatarID: String? = nil
 }

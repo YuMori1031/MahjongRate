@@ -7,6 +7,7 @@
 
 import SwiftUI
 import FirebaseFirestore
+import FirebaseAuth
 
 /// 対局結果の詳細を表示する画面
 struct GameResultDetailView: View {
@@ -16,6 +17,16 @@ struct GameResultDetailView: View {
     let resultID: String
     /// 初期表示用の対局タイトル
     let initialTitle: String
+    var ownerUID: String? = nil
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    private var myUID: String? { Auth.auth().currentUser?.uid }
+    private var paidOwner: Bool { SubscriptionPermissions.paidOwner(uid: myUID, owner: ownerUID, state: subscription.state(for: myUID)) }
+    private var canEditResult: Bool {
+        liveResult != nil && SubscriptionPermissions.editResult(uid: myUID, owner: ownerUID, resultAuthor: liveResult?.createdBy, state: subscription.state(for: myUID))
+    }
+    private func canEditRound(_ round: GameRound) -> Bool {
+        SubscriptionPermissions.editRound(uid: myUID, owner: ownerUID, resultAuthor: liveResult?.createdBy, roundAuthor: round.createdBy, state: subscription.state(for: myUID))
+    }
 
     /// Firestore の読み書きを行う窓口
     private let storage = FirestoreStorage()
@@ -60,6 +71,8 @@ struct GameResultDetailView: View {
     /// 局数上限アラートの表示状態
     @State private var isShowingRoundLimitAlert = false
 
+    @State private var isDeletingRound = false
+    @State private var deleteRoundError: String?
     /// プレイヤー名ダイアログの表示状態
     @State private var showingPlayerNameDialog = false
     /// ダイアログに表示する名前
@@ -108,23 +121,31 @@ struct GameResultDetailView: View {
         rounds.count >= 20
     }
 
-    /// プレイヤー別の合計点
+    private func playersForRound(_ round: GameRound) -> [Player] {
+        guard let result = liveResult else { return [] }
+        let expected = Set(round.playerIDs ?? result.playerIDs)
+        return players.filter { $0.id.map(expected.contains) == true }
+    }
+
+    private var excludedRounds: Int {
+        guard let result = liveResult else { return 0 }
+        return roundsForDisplay.filter { result.validatedActiveScores(for: $0.snapshot) == nil }.count
+    }
+
+    /// プレイヤー別の合計点。不完全、重複、不正値の局は統計と同じ条件で除外する。
     private var totalScores: [String: Decimal] {
+        guard let result = liveResult else { return [:] }
         var totals: [String: Decimal] = [:]
-        for p in players {
-            guard let pid = p.id else { continue }
-            let total = roundsForDisplay.reduce(Decimal.zero) { sum, rd in
-                if liveResult?.settlementRule != nil && liveResult?.settlement(rd.scores) == nil { return sum }
-                return sum + Decimal(rd.scores.first { $0.playerID == pid }?.points ?? 0)
-            }
-            totals[pid] = total
+        for round in roundsForDisplay {
+            guard let scores = result.validatedActiveScores(for: round.snapshot) else { continue }
+            for score in scores { totals[score.playerID, default: .zero] += Decimal(score.points) }
         }
         return totals
     }
 
     /// 収支の最終スコア
     private var finalScores: [String: Double] {
-        liveResult?.balances(for: roundsForDisplay.map(\.scores)) ?? [:]
+        liveResult?.balances(for: roundsForDisplay.map(\.snapshot)) ?? [:]
     }
 
     /// 対局結果の詳細ビュー
@@ -145,9 +166,9 @@ struct GameResultDetailView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("編集") {
-                    isShowingEditSheet = true
+                    if canEditResult { isShowingEditSheet = true }
                 }
-                .disabled(liveResult == nil)
+                .disabled(!canEditResult)
             }
         }
         .task {
@@ -208,7 +229,7 @@ struct GameResultDetailView: View {
                             ScoreSheetView(
                                 recordID: recordID,
                                 result: liveResult,
-                                players: players,
+                                players: playersForRound(r),
                                 round: r,
                                 nextRoundNumber: (rounds.map { $0.roundNumber }.max() ?? 0) + 1
                             ) { }
@@ -221,6 +242,14 @@ struct GameResultDetailView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("この対局は最大20戦まで登録できます。")
+        }
+        .alert("削除できませんでした", isPresented: Binding(
+            get: { deleteRoundError != nil },
+            set: { if !$0 { deleteRoundError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deleteRoundError ?? "")
         }
         .overlay {
             if showingPlayerNameDialog {
@@ -287,11 +316,11 @@ struct GameResultDetailView: View {
                     Divider()
 
                     HStack(spacing: 10) {
-                        Image(systemName: "dollarsign.circle")
+                        Image(systemName: "number.circle")
                             .foregroundColor(.green)
                         Text("レート")
                         Spacer()
-                        Text("\(Int(result.rate))ポイント")
+                        Text(result.rateDisplay + "ポイント")
                             .foregroundColor(.secondary)
                             .monospacedDigit()
                     }
@@ -310,7 +339,7 @@ struct GameResultDetailView: View {
                     }
                     .padding(.vertical, 10)
 
-                    if let rule = result.settlementRule {
+                    if let rule = result.settlementRule, result.hasValidCalculationSettings {
                         Text("返し点 \(rule.returnPoints)点 · オカ \(rule.oka(base: result.basePoints).formatted()) · ウマ \(rule.description)")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -347,8 +376,10 @@ struct GameResultDetailView: View {
             }
 
             Spacer(minLength: 0)
+            if !canEditResult { SubscriptionPermissionNotice(ownerUID: ownerUID) }
 
             Button {
+                guard canEditResult else { return }
                 if hasReachedRoundLimit {
                     isShowingRoundLimitAlert = true
                 } else {
@@ -360,7 +391,7 @@ struct GameResultDetailView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-            .disabled(players.isEmpty || hasReachedRoundLimit)
+            .disabled(!canEditResult || players.isEmpty || hasReachedRoundLimit)
             .foregroundColor(.white)
             .background((players.isEmpty || hasReachedRoundLimit) ? Color.gray.opacity(0.35) : Color.blue)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -372,10 +403,11 @@ struct GameResultDetailView: View {
 
     /// 局ごとのカード表示
     private func roundCard(for rd: RoundDisplay) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let localPlayers = playersForRound(rd.round)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button {
-                    scoreSheetRoute = .edit(rd.round)
+                    if canEditRound(rd.round) { scoreSheetRoute = .edit(rd.round) }
                 } label: {
                     Text("第\(rd.round.roundNumber)戦")
                         .font(.subheadline)
@@ -386,20 +418,22 @@ struct GameResultDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(!canEditRound(rd.round))
                 .contextMenu {
                     Button(role: .destructive) {
-                        Task { await deleteRound(rd.round) }
+                        if paidOwner { Task { await deleteRound(rd.round) } }
                     } label: {
-                        Label("削除", systemImage: "trash")
-                    }
+                        Label("削除（有料管理者）", systemImage: "trash")
+                    }.disabled(!paidOwner)
                 }
 
                 Spacer()
             }
 
-            ForEach(Array(players.enumerated()), id: \.offset) { index, player in
+            ForEach(Array(localPlayers.enumerated()), id: \.offset) { index, player in
                 let pid = player.id ?? ""
-                let sc = rd.scores.first { $0.playerID == pid }
+                let matching = rd.scores.filter { $0.playerID == pid }
+                let sc = matching.count == 1 ? matching.first : nil
                 let isResting = sc?.isResting == true
                 let points = sc?.points ?? 0
 
@@ -426,7 +460,10 @@ struct GameResultDetailView: View {
 
                     Spacer()
 
-                    if isResting {
+                    if sc == nil {
+                        Text(matching.isEmpty ? "未取得" : "重複")
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if isResting {
                         Text("休")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
@@ -448,14 +485,17 @@ struct GameResultDetailView: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
 
-                if index < players.count - 1 {
+                if index < localPlayers.count - 1 {
                     Divider()
                 }
             }
-            if let result = liveResult, result.settlementRule != nil {
-                if let lines = result.settlement(rd.scores) {
+            if let result = liveResult {
+                if result.validatedActiveScores(for: rd.snapshot) == nil {
+                    Text("スコアの不足・重複・不正な値があるため集計対象外です。")
+                        .font(.caption).foregroundStyle(.orange)
+                } else if let lines = result.settlement(rd.snapshot) {
                     DisclosureGroup("精算内訳") {
-                        ForEach(players) { player in
+                        ForEach(localPlayers) { player in
                             if let line = lines[player.id ?? ""] {
                                 VStack(alignment: .leading, spacing: 4) {
                                     LabeledContent("\(line.rank)位  \(player.name)",
@@ -466,8 +506,6 @@ struct GameResultDetailView: View {
                             }
                         }
                     }
-                } else {
-                    Text("精算対象外です。参加人数と合計点を確認してください。").font(.caption).foregroundStyle(.orange)
                 }
             }
         }
@@ -508,12 +546,21 @@ struct GameResultDetailView: View {
                     .stroke(Color.blue.opacity(0.6), lineWidth: 1)
             )
 
+            if excludedRounds > 0 {
+                Text("\(excludedRounds)戦を集計から除外しました。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if liveResult?.hasValidCalculationSettings == false {
+                Text("レート・原点・精算設定が不正です。対局設定を確認してください。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+
             ForEach(Array(players.enumerated()), id: \.offset) { index, player in
                 let pid = player.id ?? ""
-                let total = totals[pid] ?? 0
+                let total = totals[pid]
                 // 大きな収支もIntへ戻さず、従来と同じく小数部分だけを切り捨てる。
-                let balance = balances[pid] ?? 0
-                let final = liveResult?.settlementRule == nil ? balance.rounded(.towardZero) : balance
+                let balance = balances[pid]
+                let final = liveResult?.settlementRule == nil ? balance?.rounded(.towardZero) : balance
 
                 HStack {
                     Button {
@@ -539,21 +586,21 @@ struct GameResultDetailView: View {
                     Spacer()
 
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("合計 \(total, format: .number)")
+                        Text(total.map { "合計 " + $0.formatted() } ?? "合計 —")
                             .font(.caption)
-                            .foregroundColor(scoreColor(points: total, isResting: false))
+                            .foregroundColor(scoreColor(points: total ?? .zero, isResting: false))
                             .monospacedDigit()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(scoreColor(points: total, isResting: false).opacity(0.12))
+                            .background(scoreColor(points: total ?? .zero, isResting: false).opacity(0.12))
                             .clipShape(Capsule())
-                        Text("収支 \(final, format: .number.precision(.fractionLength(0...2)))")
+                        Text(final.map { "収支 " + $0.formatted(.number.precision(.fractionLength(0...2))) } ?? "収支 —")
                             .font(.subheadline)
-                            .foregroundColor(scoreColor(points: final, isResting: false))
+                            .foregroundColor(scoreColor(points: final ?? 0, isResting: false))
                             .monospacedDigit()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(scoreColor(points: final, isResting: false).opacity(0.14))
+                            .background(scoreColor(points: final ?? 0, isResting: false).opacity(0.14))
                             .clipShape(Capsule())
                     }
                 }
@@ -667,7 +714,10 @@ struct GameResultDetailView: View {
             let l = storage.subscribeScores(
                 for: recordID,
                 resultID: resultID,
-                roundID: rid
+                roundID: rid,
+                onInvalid: {
+                    Task { @MainActor in self.scoresByRoundID[rid] = nil }
+                }
             ) { scores in
                 Task { @MainActor in self.scoresByRoundID[rid] = scores }
             }
@@ -678,30 +728,13 @@ struct GameResultDetailView: View {
     /// 局を削除し番号を詰める
     @MainActor
     private func deleteRound(_ round: GameRound) async {
-        guard let rid = round.id else { return }
-
+        guard let rid = round.id, !isDeletingRound else { return }
+        isDeletingRound = true
+        defer { isDeletingRound = false }
         do {
             try await storage.deleteGameRound(id: rid, recordID: recordID, resultID: resultID)
-
-            var latest = try await storage.fetchGameRounds(for: recordID, resultID: resultID)
-            latest.sort { $0.roundNumber < $1.roundNumber }
-
-            for (idx, r) in latest.enumerated() {
-                guard let id = r.id else { continue }
-                let newNo = idx + 1
-                if r.roundNumber != newNo {
-                    try await Firestore.firestore()
-                        .collection("gameRecords")
-                        .document(recordID)
-                        .collection("gameResults")
-                        .document(resultID)
-                        .collection("gameRounds")
-                        .document(id)
-                        .updateData(["roundNumber": newNo])
-                }
-            }
         } catch {
-            print("❌ deleteRound error:", error)
+            deleteRoundError = error.localizedDescription
         }
     }
 }
@@ -714,10 +747,14 @@ private struct RoundDisplay: Identifiable {
     let round: GameRound
     /// 局のスコア一覧
     let scores: [Score]
+    var snapshot: RoundScoreSnapshot {
+        RoundScoreSnapshot(expectedPlayerIDs: round.playerIDs, roundID: round.id, scores: scores)
+    }
 }
 
 #Preview {
     NavigationStack {
         GameResultDetailView(recordID: "record123", resultID: "session1", initialTitle: "テスト対局")
     }
+    .environmentObject(SubscriptionEntitlementReader())
 }

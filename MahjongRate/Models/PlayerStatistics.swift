@@ -26,15 +26,19 @@ struct PlayerStatistics: Identifiable {
     @discardableResult
     static func append(_ result: GameResult, rounds: [[Score]], names: [String: String],
                        to stats: inout [String: PlayerStatistics]) -> Int {
+        append(result, rounds: rounds.map { RoundScoreSnapshot(scores: $0) }, names: names, to: &stats)
+    }
+
+    @discardableResult
+    static func append(_ result: GameResult, rounds: [RoundScoreSnapshot], names: [String: String],
+                       to stats: inout [String: PlayerStatistics]) -> Int {
         var excluded = 0
-        let participants = Set(result.playerIDs)
         let balances = result.balances(for: rounds)
         for round in rounds {
-            if result.settlementRule != nil && result.settlement(round) == nil {
+            guard let active = result.validatedActiveScores(for: round) else {
                 excluded += 1
                 continue
             }
-            let active = round.filter { !$0.isResting && participants.contains($0.playerID) }
             for score in active {
                 let id = score.playerID
                 // 自分より高得点の人数だけを数える。同点首位が2人なら、次の人は3位になる。
@@ -47,6 +51,7 @@ struct PlayerStatistics: Identifiable {
         for (id, balance) in balances {
             guard var player = stats[id] else { continue }
             let amount = player.total + balance
+            guard amount.isFinite else { continue }
             player.history.append(Entry(id: player.history.count + 1, title: result.title, balance: amount))
             stats[id] = player
         }

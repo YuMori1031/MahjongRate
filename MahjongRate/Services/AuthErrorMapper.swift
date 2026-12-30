@@ -12,6 +12,7 @@ import FirebaseAuth
 enum AuthErrorMapper {
     /// エラーに対応する表示メッセージを返す
     static func message(for error: Error) -> String {
+        if error is ContentSafety.RejectedText { return error.localizedDescription }
         let nsErr = error as NSError
 
         if nsErr.domain == "AuthViewModel" {

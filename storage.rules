@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /profileImages/{fileName} {
+      function ownImage() {
+        return request.auth != null && request.auth.token.email_verified == true
+          && !firestore.exists(/databases/(default)/documents/accountDeletionLocks/$(request.auth.uid))
+          && ((request.auth.token.get('reviewQA', false) == false
+              && !firestore.exists(/databases/(default)/documents/reviewQAAccounts/$(request.auth.uid)))
+            || (request.auth.token.get('reviewQA', false) == true
+              && firestore.exists(/databases/(default)/documents/reviewQAAccounts/$(request.auth.uid))))
+          && (fileName == request.auth.uid + '.jpg'
+            || fileName == request.auth.uid + '.jpeg'
+            || fileName == request.auth.uid + '.png');
+      }
+      // 他メンバーへの共有は記録の Callable が返す認可済み画像データのみ。
+      // 管理SDK削除側でもユーザーUIDからパスを決める。
+      allow read: if ownImage();
+      // 画像の保存・削除は本人のsecure callableのみ。
+      allow write: if false;
+    }
+  }
+}

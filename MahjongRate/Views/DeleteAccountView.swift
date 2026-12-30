@@ -50,6 +50,24 @@ struct DeleteAccountView: View {
                 .padding(.vertical, 4)
             }
 
+            Section("共有記録について") {
+                Text("本人のアカウント・プロフィール情報・画像・所属情報を削除します。作成者の識別情報を取り除き、他の参加者と共有する対局タイトル・得点・履歴は保持します。")
+                Text("旧形式の自由入力された名前や説明などは、誰が入力したか特定できない場合があります。個人情報が共有記録に残る場合は、削除・匿名化をサポートにご相談ください。")
+                    .foregroundStyle(.secondary)
+                if let url = URL(string: "https://www.yumori.dev/support/#contact") {
+                    Link("個人情報の削除・匿名化について相談する", destination: url)
+                }
+            }
+
+            Section("Appleのサブスクリプションについて") {
+                Text("雀レートのアカウントを削除しても、Appleのサブスクリプションは自動解約されません。継続請求を避けるには、更新日より前にAppleの購読管理画面から解約してください。")
+                if let url = URL(string: "https://apps.apple.com/account/subscriptions/") {
+                    Link("Appleのサブスクリプションを管理", destination: url)
+                }
+                Text("解約せずに今すぐアカウントを削除することもできます。")
+                    .foregroundStyle(.secondary)
+            }
+
             Section("再認証") {
                 SecureField("パスワード", text: $password)
                     .textContentType(.password)

@@ -43,9 +43,22 @@ private struct RuleFields: View {
             Text("四麻").tag(4)
             Text("三麻").tag(3)
         }
-        Stepper("返し点  \(rule.returnPoints)点", value: $rule.returnPoints, in: base...max(base, 50000), step: 1000)
-            .onChange(of: base) { _, value in rule.returnPoints = value }
-        LabeledContent("オカ", value: rule.oka(base: base).formatted())
+        if (0...GameResult.maximumBasePoints).contains(base) {
+            let upper = max(base, 50000)
+            if (base...upper).contains(rule.returnPoints) {
+                Stepper("返し点  \(rule.returnPoints)点", value: $rule.returnPoints, in: base...upper, step: 1000)
+            } else {
+                Text("保存済みの返し点を確認してください。").foregroundStyle(.orange)
+                Button("返し点を持ち点に戻す") { rule.returnPoints = base }
+            }
+            if rule.isValid { LabeledContent("オカ", value: rule.oka(base: base).formatted()) }
+        } else {
+            Text("持ち点を選び直してください。").foregroundStyle(.orange)
+        }
+        Color.clear.frame(height: 0)
+            .onChange(of: base) { _, value in
+                if (0...GameResult.maximumBasePoints).contains(value) { rule.returnPoints = value }
+            }
         Menu {
             ForEach(presets, id: \.self) { values in
                 let label = SettlementRule(returnPoints: base, uma: values).description

@@ -42,6 +42,11 @@ struct ScoreSheetView: View {
     @State private var didLoadExistingScores = false
     /// 既存スコアの読み込み中かどうか
     @State private var isLoadingExistingScores = false
+    /// 保存応答が返るまで閉じたり再送したりしない。
+    @State private var isSaving = false
+    @State private var existingSnapshot: ScoreTransactionStore.Existing?
+    // 通信エラー後の再試行でも同じ新規局IDを使う。
+    @State private var pendingNewRoundID = UUID().uuidString
     /// エラー表示の状態
     @State private var showAlert = false
     /// エラーメッセージ
@@ -50,6 +55,12 @@ struct ScoreSheetView: View {
     /// プレビュー実行中かどうか
     private var isPreview: Bool {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
+    /// 新規局は初期値から編集できる。既存局はサーバーの保存値が
+    /// 全件読み込めた時だけ入力・保存を許可する。
+    private var canSave: Bool {
+        !isSaving && !isLoadingExistingScores && (round == nil || didLoadExistingScores)
     }
 
     private var activeScores: [Score] {
@@ -84,6 +95,17 @@ struct ScoreSheetView: View {
                     }
                 }
 
+                if round != nil && !didLoadExistingScores && !isLoadingExistingScores {
+                    VStack(spacing: 6) {
+                        Text("保存済みスコアを読み込んでください。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("再試行") {
+                            Task { await loadExistingScoresIfNeeded() }
+                        }
+                    }
+                }
+
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(players) { player in
@@ -97,6 +119,7 @@ struct ScoreSheetView: View {
                     .background(dismissArea)
                 }
                 .background(dismissArea)
+                .disabled(!canSave)
 
                 if result.settlementRule != nil {
                     Text("合計 \(enteredTotal, format: .number)点").monospacedDigit().allowsHitTesting(false)
@@ -105,15 +128,15 @@ struct ScoreSheetView: View {
                     }
                 }
 
-                Button("保存") {
+                Button(isSaving ? "保存中…" : "保存") {
                     focusedField = nil
                     Task { await save() }
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
                 .foregroundColor(.white)
-                .background(isLoadingExistingScores ? Color.gray : Color.blue)
-                .disabled(isLoadingExistingScores)
+                .background(canSave ? Color.blue : Color.gray)
+                .disabled(!canSave)
                 .cornerRadius(10)
             }
             .padding()
@@ -129,9 +152,10 @@ struct ScoreSheetView: View {
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
+                    Button("キャンセル") { dismiss() }.disabled(isSaving)
                 }
             }
+            .interactiveDismissDisabled(isSaving)
             .alert("エラー", isPresented: $showAlert) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -274,11 +298,14 @@ struct ScoreSheetView: View {
     }
 
     /// 既存スコアの読み込みを行う
+    @MainActor
     private func loadExistingScoresIfNeeded() async {
         guard let round, let roundID = round.id else { return }
-        guard !isPreview else { return }
-        guard !didLoadExistingScores else { return }
-        didLoadExistingScores = true
+        if isPreview {
+            didLoadExistingScores = true
+            return
+        }
+        guard !didLoadExistingScores, !isLoadingExistingScores else { return }
 
         isLoadingExistingScores = true
         defer { isLoadingExistingScores = false }
@@ -286,25 +313,13 @@ struct ScoreSheetView: View {
         do {
             guard let resultDocID = result.id else { return }
 
-            let ref = Firestore.firestore()
-                .collection("gameRecords")
-                .document(recordID)
-                .collection("gameResults")
-                .document(resultDocID)
-                .collection("gameRounds")
-                .document(roundID)
-                .collection("scores")
-
-            let snap = try await ref.getDocuments()
-
-            var fetched: [String: Score] = [:]
-            for doc in snap.documents {
-                do {
-                    let sc = try doc.data(as: Score.self)
-                    fetched[sc.playerID] = sc
-                } catch {
-                    print("❌ decode Score error:", error)
-                }
+            let store = ScoreTransactionStore(recordID: recordID, resultID: resultDocID)
+            let snapshot = try await store.loadExisting(roundID: roundID)
+            let fetched = snapshot.scoresByPlayer
+            let expected = round.playerIDs ?? result.playerIDs
+            guard Set(players.compactMap(\.id)) == Set(expected),
+                  Set(expected) == Set(fetched.keys) else {
+                throw ScoreTransactionStore.Failure.malformed
             }
 
             await MainActor.run {
@@ -322,6 +337,9 @@ struct ScoreSheetView: View {
                     signSelection[pid] = (sc.points >= 0)
                     isResting[pid] = sc.isResting
                 }
+                // 部分的な取得や変換失敗の状態では保存可能にしない。
+                existingSnapshot = snapshot
+                didLoadExistingScores = true
             }
         } catch {
             await MainActor.run {
@@ -332,12 +350,25 @@ struct ScoreSheetView: View {
     }
 
     /// スコアを保存する
+    @MainActor
     private func save() async {
         guard let resultDocID = result.id else { return }
+        // UIの無効化に加えて、保存ルートでも未ロードの既存局を拒否する。
+        guard canSave else {
+            alertMessage = "保存済みスコアの読み込みを完了してから保存してください。"
+            showAlert = true
+            return
+        }
 
         // 局を作成する前に全員分を確認する。既存データがInt.minの場合も絶対値に変換できない。
         guard invalidInputs.isEmpty, scores.allSatisfy({ $0.points.magnitude <= UInt(Self.maxInput) }) else {
             alertMessage = "点数欄には0〜\(Self.maxInput)の数字を入力し、符号は＋／−で選択してください。"
+            showAlert = true
+            return
+        }
+
+        guard result.hasValidCalculationSettings else {
+            alertMessage = "レート・持ち点・精算設定が不正です。対局設定を確認してください。"
             showAlert = true
             return
         }
@@ -354,40 +385,18 @@ struct ScoreSheetView: View {
             return
         }
 
+        isSaving = true
+        defer { isSaving = false }
         do {
-            let roundID: String
-
-            if let round, let rid = round.id {
-                roundID = rid
-            } else {
-                let newRef = Firestore.firestore()
-                    .collection("gameRecords")
-                    .document(recordID)
-                    .collection("gameResults")
-                    .document(resultDocID)
-                    .collection("gameRounds")
-                    .document()
-
-                roundID = newRef.documentID
-
-                let newRound = GameRound(
-                    id: roundID,
-                    gameRecordID: recordID,
-                    gameResultID: resultDocID,
-                    roundNumber: nextRoundNumber
-                )
-                try newRef.setData(from: newRound)
+            let roundID = round?.id ?? pendingNewRoundID
+            if round != nil && (round?.id == nil || existingSnapshot == nil) {
+                throw ScoreTransactionStore.Failure.missing
             }
-
-            for sc in scores {
+            let normalized = scores.map { sc in
                 let pid = sc.playerID
                 let resting = isResting[pid] ?? false
-
-                let plus = signSelection[pid] ?? true
-                let absVal = abs(sc.points)
-                let signed = plus ? absVal : -absVal
-
-                let normalized = Score(
+                let signed = (signSelection[pid] ?? true) ? abs(sc.points) : -abs(sc.points)
+                return Score(
                     id: pid,
                     gameRecordID: recordID,
                     gameResultID: resultDocID,
@@ -396,23 +405,17 @@ struct ScoreSheetView: View {
                     points: resting ? 0 : signed,
                     isResting: resting
                 )
-
-                try Firestore.firestore()
-                    .collection("gameRecords")
-                    .document(recordID)
-                    .collection("gameResults")
-                    .document(resultDocID)
-                    .collection("gameRounds")
-                    .document(roundID)
-                    .collection("scores")
-                    .document(pid)
-                    .setData(from: normalized, merge: true)
             }
-
+            let store = ScoreTransactionStore(recordID: recordID, resultID: resultDocID)
+            try await store.save(result: result, roundID: roundID, expectedRoundNumber: nextRoundNumber,
+                                 loaded: existingSnapshot, scores: normalized)
+            // サーバーが全件のコミットを確認した場合だけ画面を閉じる。
             onSaved()
             dismiss()
         } catch {
-            print("❌ save score sheet error:", error)
+            // 失敗した場合も入力、符号、休みを維持する。
+            alertMessage = "保存できませんでした: " + error.localizedDescription
+            showAlert = true
         }
     }
 }

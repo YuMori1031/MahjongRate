@@ -7,11 +7,16 @@
 
 import SwiftUI
 import FirebaseFirestore
+import FirebaseAuth
 
 /// プレイヤー選択と追加を行う画面
 struct PlayerPickerView: View {
     /// 対象の記録ID
     let recordID: String
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    @ObservedObject private var records = StorageViewModel.shared
+    private var ownerUID: String? { records.gameRecords.first { $0.id == recordID }?.createdBy }
+    private var canManage: Bool { SubscriptionPermissions.paidOwner(uid: Auth.auth().currentUser?.uid, owner: ownerUID, state: subscription.state(for: Auth.auth().currentUser?.uid)) }
     /// 選択中のプレイヤーID
     @Binding var selectedIDs: [String]
 
@@ -30,6 +35,8 @@ struct PlayerPickerView: View {
     @State private var newPlayerName: String = ""
     /// 追加処理中かどうか
     @State private var isSavingAdd = false
+    @State private var isDeletingPlayer = false
+    @State private var submissionID = UUID().uuidString
 
     /// エラー表示の状態
     @State private var showAlert = false
@@ -50,7 +57,7 @@ struct PlayerPickerView: View {
 
     /// 追加できるかどうか
     private var canAddPlayer: Bool {
-        !trimmedNewName.isEmpty && !isSavingAdd && allPlayers.count < 10
+        canManage && CatalogTransactionStore.validText(trimmedNewName) && !isSavingAdd && !isDeletingPlayer
     }
 
     /// 選択済みプレイヤーの一覧
@@ -66,18 +73,25 @@ struct PlayerPickerView: View {
         VStack(spacing: 0) {
             List {
                 Section(header: Text("新規プレイヤーを追加")) {
+                    if !canManage { SubscriptionPermissionNotice(ownerUID: ownerUID) }
                     HStack {
                         TextField("名前", text: $newPlayerName)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
+                            .disabled(!canManage || isSavingAdd || isDeletingPlayer)
 
-                        Button("追加") {
+                        Button(isSavingAdd ? "追加中…" : "追加") {
                             Task { await addNewPlayer() }
                         }
                         .disabled(!canAddPlayer)
                     }
 
-                    if allPlayers.count >= 10 {
+                    if trimmedNewName.unicodeScalars.count > 200 {
+                        Text("名前は200文字以内にしてください。")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    if allPlayers.filter { !$0.isArchived }.count >= 10 {
                         Text("プレイヤーは最大10人まで登録できます。")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -93,6 +107,9 @@ struct PlayerPickerView: View {
                         ForEach(allPlayers) { p in
                             HStack {
                                 Text(p.name)
+                                if p.isArchived {
+                                    Text("過去のプレイヤー").font(.caption).foregroundStyle(.secondary)
+                                }
                                 Spacer()
                                 if let id = p.id, checkedIDs.contains(id) {
                                     Image(systemName: "checkmark")
@@ -113,6 +130,7 @@ struct PlayerPickerView: View {
                                     Label("削除", systemImage: "trash")
                                 }
                                 .tint(.red)
+                                .disabled(!canManage || p.isArchived || isSavingAdd || isDeletingPlayer)
                             }
                         }
                     }
@@ -132,13 +150,15 @@ struct PlayerPickerView: View {
                     .cornerRadius(10)
                     .padding()
             }
-            .disabled(checkedPlayers.isEmpty)
+            .disabled(checkedPlayers.isEmpty || isSavingAdd || isDeletingPlayer)
         }
         .navigationTitle("プレイヤー")
         .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(isSavingAdd || isDeletingPlayer)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("閉じる") { dismiss() }
+                    .disabled(isSavingAdd || isDeletingPlayer)
             }
         }
         .task {
@@ -163,7 +183,7 @@ struct PlayerPickerView: View {
             }
         } message: {
             if let player = pendingDeletePlayer {
-                Text("「\(player.name)」を削除します。")
+                Text("「\(player.name)」を一覧から削除します。既存記録の参照情報は保持します。")
             }
         }
     }
@@ -174,7 +194,10 @@ struct PlayerPickerView: View {
         guard listener == nil else { return }
         listener = storage.subscribePlayers(for: recordID) { list in
             Task { @MainActor in
-                self.allPlayers = list
+                // 古い対局の選択済み参照は表示に残すが、新規選択は許可しない。
+                self.allPlayers = list.filter {
+                    !$0.isArchived || selectedIDs.contains($0.id ?? "") || checkedIDs.contains($0.id ?? "")
+                }
             }
         }
     }
@@ -184,7 +207,7 @@ struct PlayerPickerView: View {
         guard let id = p.id else { return }
         if checkedIDs.contains(id) {
             checkedIDs.remove(id)
-        } else {
+        } else if !p.isArchived || selectedIDs.contains(id) {
             checkedIDs.insert(id)
         }
     }
@@ -192,6 +215,12 @@ struct PlayerPickerView: View {
     /// 選択内容を確定して閉じる
     private func commitSelectionAndClose() {
         let ids = checkedPlayers.compactMap { $0.id }
+        guard ids.count == checkedIDs.count,
+              !checkedPlayers.contains(where: { $0.isArchived && !selectedIDs.contains($0.id ?? "") }) else {
+            alertMessage = "削除されたプレイヤーが選択されています。選択を解除してください。"
+            showAlert = true
+            return
+        }
         if ids.count > 10 {
             alertMessage = "選択できるのは最大10人までです。10人以内にしてください。"
             showAlert = true
@@ -202,27 +231,17 @@ struct PlayerPickerView: View {
     }
 
     /// 新規プレイヤーを追加する
+    @MainActor
     private func addNewPlayer() async {
+        guard canAddPlayer else { return }
         let name = trimmedNewName
-        guard !name.isEmpty else { return }
-        guard allPlayers.count < 10 else {
-            alertMessage = "プレイヤーは最大10人まで登録できます。"
-            showAlert = true
-            return
-        }
-
         isSavingAdd = true
         defer { isSavingAdd = false }
 
         do {
-            if allPlayers.contains(where: { $0.name == name }) {
-                alertMessage = "同じ名前のプレイヤーがすでに存在します。"
-                showAlert = true
-                return
-            }
-
-            _ = try await storage.addPlayer(to: recordID, name: name)
+            _ = try await storage.addPlayer(to: recordID, name: name, submissionID: submissionID)
             newPlayerName = ""
+            submissionID = UUID().uuidString
         } catch {
             alertMessage = "追加に失敗しました: \(error.localizedDescription)"
             showAlert = true
@@ -230,18 +249,16 @@ struct PlayerPickerView: View {
     }
 
     /// 既存プレイヤーを削除する
+    @MainActor
     private func deletePlayer(_ p: Player) async {
-        guard let id = p.id else { return }
+        guard canManage, !isSavingAdd, !isDeletingPlayer, let id = p.id, !p.isArchived else { return }
+        isDeletingPlayer = true
+        defer { isDeletingPlayer = false }
         do {
-            if try await storage.hasScores(for: recordID, playerID: id) {
-                alertMessage = "このプレイヤーはスコアが登録されているため削除できません。関連する対局結果を削除してください。"
-                showAlert = true
-                return
-            }
             try await storage.deletePlayer(in: recordID, playerID: id)
             checkedIDs.remove(id)
         } catch {
-            alertMessage = "削除に失敗しました。しばらくしてから再試行してください。"
+            alertMessage = "削除に失敗しました: \(error.localizedDescription)"
             showAlert = true
         }
     }
@@ -256,4 +273,5 @@ struct PlayerPickerView: View {
             selectedIDs: $selectedIDs
         )
     }
+    .environmentObject(SubscriptionEntitlementReader())
 }

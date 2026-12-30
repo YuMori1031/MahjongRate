@@ -25,7 +25,7 @@ struct PlayerStatisticsView: View {
                 ScrollViewReader { proxy in
                     List {
                         if excluded > 0 {
-                            Text("人数か合計点が合わない\(excluded)戦を除外しました。対局結果を確認してください。")
+                            Text("スコアの不足・重複・不正な設定がある\(excluded)戦を除外しました。対局結果を確認してください。")
                                 .font(.caption).foregroundStyle(.orange)
                         }
                         Section {
@@ -72,7 +72,7 @@ struct PlayerStatisticsView: View {
                 }
             } else if excluded > 0 {
                 ContentUnavailableView("精算できる対局がありません", systemImage: "exclamationmark.triangle",
-                                       description: Text("対局結果で参加人数と合計点を確認してください。"))
+                                       description: Text("対局結果でスコアと精算設定を確認してください。"))
             } else {
                 ContentUnavailableView("まだ成績がありません", systemImage: "chart.bar",
                                        description: Text("対局のスコアを保存すると統計が表示されます。"))

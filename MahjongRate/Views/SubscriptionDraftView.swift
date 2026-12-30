@@ -1,0 +1,191 @@
+import SwiftUI
+import FirebaseAuth
+import StoreKit
+
+/// 購読契約の表示とローカルfixture専用の購入画面。正式StoreKit商品・検証サーバー未設定。
+struct SubscriptionDraftView: View {
+    @EnvironmentObject private var entitlement: SubscriptionEntitlementReader
+    @EnvironmentObject private var purchaseService: StoreKitSubscriptionService
+    @ObservedObject private var auth = AuthViewModel.shared
+    @State private var products: [Product] = []
+    @State private var busy = false
+    @State private var message: String?
+    @State private var localFixtureToken = UUID()
+    @State private var trialLabels: [String: String] = [:]
+    @State private var trialUID: String?
+    @State private var trialGeneration = UUID()
+
+    var body: some View {
+        List {
+            Section("現在の契約") {
+                switch entitlement.state(for: auth.user?.uid) {
+                case .unknown: Text("契約状態を確認できません。再試行してください。").foregroundStyle(.secondary)
+                case .free: Text("無料プラン")
+                case .paid(let until):
+                    Text("有料プラン（サーバー確認済み）")
+                    Text("有効期限: \(until.formatted())")
+                }
+                Button("契約状態を再確認") {
+                    Task {
+                        if StoreKitSubscriptionService.configured {
+                            await purchaseService.recheck(entitlement: entitlement)
+                        } else {
+                            await entitlement.refresh(uid: auth.user?.uid)
+                        }
+                    }
+                }.disabled(purchaseService.isBusy)
+                if let message = purchaseService.message ?? message {
+                    Text(message).foregroundStyle(.secondary)
+                }
+                Text("購読中のグループ管理者は管理操作が利用でき、購読中は広告が表示されません。無料プランでも所属グループの閲覧・自分の対局追加等が利用できます。")
+                    .font(.footnote)
+            }
+            if let request = purchaseService.externalRequest,
+               request.intendedUID == auth.user?.uid,
+               let product = purchaseService.products.first(where: { $0.id == request.productID }),
+               let renewal = renewalLabel(product) {
+                Section("App Storeからの購入リクエスト") {
+                    Text(product.displayName)
+                    Text(renewal)
+                    if trialUID == auth.user?.uid, let trial = trialLabels[product.id] { Text(trial) }
+                    Text("現在ログインしている雀レートのアカウントに契約を紐付けます。アカウントと価格を確認してください。")
+                    if let email = Auth.auth().currentUser?.email { Text(email).font(.footnote) }
+                    Button("このアカウントで購入する") {
+                        Task { await purchaseService.confirmExternalRequest(product, entitlement: entitlement) }
+                    }.disabled(purchaseService.isBusy)
+                    Button("キャンセル", role: .cancel) { purchaseService.dismissExternalRequest() }
+                }
+            }
+            Section("管理者プラン") {
+                if StoreKitSubscriptionService.configured {
+                    ForEach(purchaseService.products, id: \.id) { product in
+                        Button {
+                            Task {
+                                clearTrialLabels()
+                                await purchaseService.purchase(product, entitlement: entitlement)
+                                await refreshTrialLabels()
+                            }
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(product.displayName)
+                                if let renewal = renewalLabel(product) {
+                                    Text(renewal).font(.headline)
+                                    if trialUID == auth.user?.uid, let trial = trialLabels[product.id] {
+                                        Text(trial).font(.subheadline)
+                                    }
+                                } else {
+                                    Text("料金・更新期間を確認できません").foregroundStyle(.secondary)
+                                }
+                            }
+                        }.disabled(purchaseService.isBusy || renewalLabel(product) == nil)
+                    }
+                    if purchaseService.products.isEmpty { Text("購入可能な商品を取得できませんでした。") }
+                    Button("購入を復元") {
+                        Task {
+                            clearTrialLabels()
+                            await purchaseService.restore(entitlement: entitlement)
+                            await refreshTrialLabels()
+                        }
+                    }.disabled(purchaseService.isBusy)
+                } else if StoreKitPurchaseDraft.isLocalFixtureEnabled {
+                    ForEach(products, id: \.id) { product in
+                        Button {
+                            Task { await purchase(product) }
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(product.displayName)
+                                Text(renewalLabel(product) ?? "料金・更新期間を確認できません").font(.headline)
+                            }
+                        }.disabled(busy || renewalLabel(product) == nil)
+                    }
+                    Button("購入を復元") { Task { await restore() } }.disabled(busy)
+                } else {
+                    Text("月額500円 / 年額5,000円（設定予定）")
+                    Text("対象者は7日間の無料体験（設定予定）。自動更新購読です。")
+                    Text("購入サービスは準備中です。現在この画面から課金することはできません。")
+                    Button("購入を復元") {}.disabled(true)
+                }
+                Text("自動更新購読です。無料体験の対象者は体験終了後に表示の料金で自動更新されます。更新・体験終了前にApple Accountのサブスクリプション設定から解約できます。購入前にAppleの確認画面で最終的な期間・価格・試用条件をご確認ください。")
+                    .font(.footnote)
+            }
+            Section {
+                Link("プライバシーポリシー", destination: URL(string: "https://www.yumori.dev/privacy/mahjongrate/v2/")!)
+                Link("利用規約（Apple標準EULA）", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
+                Link("お問い合わせ", destination: ContentSafety.supportURL)
+            }
+        }
+        .navigationTitle("管理者プラン")
+        .task(id: auth.user?.uid) {
+            clearTrialLabels()
+            if StoreKitSubscriptionService.configured {
+                await purchaseService.loadProducts()
+                guard !Task.isCancelled else { return }
+                await refreshTrialLabels()
+                return
+            }
+            guard StoreKitPurchaseDraft.isLocalFixtureEnabled else { return }
+            do { products = try await StoreKitPurchaseDraft.products() }
+            catch { message = error.localizedDescription }
+        }
+    }
+
+    private func renewalLabel(_ product: Product) -> String? {
+        guard let subscription = product.subscription else { return nil }
+        return SubscriptionOfferPresentation.renewal(price: product.displayPrice,
+            period: periodLabel(subscription.subscriptionPeriod))
+    }
+
+    private func periodLabel(_ period: Product.SubscriptionPeriod, count: Int = 1) -> String? {
+        let unit: SubscriptionOfferPresentation.Unit
+        switch period.unit {
+        case .day: unit = .day
+        case .week: unit = .week
+        case .month: unit = .month
+        case .year: unit = .year
+        @unknown default: return nil
+        }
+        return SubscriptionOfferPresentation.duration(value: period.value, unit: unit, count: count)
+    }
+
+    private func clearTrialLabels() {
+        trialGeneration = UUID()
+        trialLabels = [:]
+        trialUID = nil
+    }
+
+    /// 購入可能商品は先に表示し、StoreKitの適格性が確定した時だけ無料体験を案内する。
+    private func refreshTrialLabels() async {
+        clearTrialLabels()
+        let revision = trialGeneration
+        guard StoreKitSubscriptionService.configured, let user = Auth.auth().currentUser,
+              user.isEmailVerified, auth.user?.uid == user.uid else { return }
+        for product in purchaseService.products {
+            guard let subscription = product.subscription, let offer = subscription.introductoryOffer,
+                  offer.paymentMode == .freeTrial else { continue }
+            let eligible = await subscription.isEligibleForIntroOffer
+            guard !Task.isCancelled, revision == trialGeneration,
+                  Auth.auth().currentUser === user, auth.user?.uid == user.uid, user.isEmailVerified else { return }
+            if let trial = SubscriptionOfferPresentation.trial(eligible: eligible, isFreeTrial: true,
+                duration: periodLabel(offer.period, count: offer.periodCount), renewal: renewalLabel(product)) {
+                trialUID = user.uid
+                trialLabels[product.id] = trial
+            }
+        }
+    }
+
+    private func purchase(_ product: Product) async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        do { message = try await StoreKitPurchaseDraft.purchase(product, localFixtureAccountToken: localFixtureToken) }
+        catch { message = error.localizedDescription }
+        await entitlement.refresh(uid: auth.user?.uid)
+    }
+
+    private func restore() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        do { message = try await StoreKitPurchaseDraft.restore() }
+        catch { message = error.localizedDescription }
+        await entitlement.refresh(uid: auth.user?.uid)
+    }
+}

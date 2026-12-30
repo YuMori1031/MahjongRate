@@ -13,6 +13,8 @@ import FirebaseCore
 struct ContentView: View {
     /// ストレージViewModel
     @StateObject private var vm = StorageViewModel.shared
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    @State private var showingPlan = false
 
     /// ナビゲーションのパス
     @Binding var path: [GameRecord]
@@ -81,6 +83,9 @@ struct ContentView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPlan) {
+            NavigationStack { SubscriptionDraftView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingPlan = false } } } }
+        }
         .sheet(isPresented: $showingAddGameView) {
             AddGameRecordView()
         }
@@ -109,6 +114,11 @@ struct ContentView: View {
             } else {
                 Text("この操作を行うと、記録一覧からこの項目が削除されます。")
             }
+        }
+        .alert("退出を完了できませんでした", isPresented: $vm.leaveOperationFailed) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("通信状況をご確認ください。記録が一覧に残っている場合は再度退出してください。")
         }
     }
 
@@ -167,6 +177,8 @@ struct ContentView: View {
                     }
                 }
             }
+            // フローティング追加ボタンの下へ最終行が隠れないようにする。
+            .contentMargins(.bottom, 104, for: .scrollContent)
             .animation(.default, value: vm.gameRecords)
         }
     }
@@ -274,7 +286,8 @@ struct ContentView: View {
                     "記録の追加方法を選択",
                     isPresented: $isFabMenuPresented
                 ) {
-                    Button("新しく記録を作成") {
+                    Button(subscription.state(for: currentUserID).isPaid() ? "新しく記録を作成" : "記録を作成（管理者プラン）") {
+                        guard subscription.state(for: currentUserID).isPaid() else { showingPlan = true; return }
                         if vm.gameRecords.count >= 50 {
                             showingRecordLimitAlert = true
                         } else {
@@ -383,4 +396,5 @@ struct ContentView: View {
             navigateToAccountSettings: .constant(false)
         )
     }
+    .environmentObject(SubscriptionEntitlementReader())
 }

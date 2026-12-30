@@ -1,0 +1,33 @@
+// ISOLATED review bridge only. Legacy gs:// image resolution retained.
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /profileImages/{fileName} {
+      function signedInUnlocked() {
+        return request.auth != null && request.auth.token.email_verified == true
+          && !firestore.exists(/databases/(default)/documents/accountDeletionLocks/$(request.auth.uid));
+      }
+      function listedQA() {
+        return firestore.exists(/databases/(default)/documents/reviewQAAccounts/$(request.auth.uid));
+      }
+      function legacy() {
+        return request.auth.token.get('reviewQA',false) == false && !listedQA();
+      }
+      function reviewQA() {
+        return request.auth.token.email_verified == true
+          && request.auth.token.get('reviewQA',false) == true && listedQA();
+      }
+      function ownImage() {
+        return fileName == request.auth.uid + '.jpg'
+          || fileName == request.auth.uid + '.jpeg'
+          || fileName == request.auth.uid + '.png';
+      }
+      // Old accounts retain their previous authenticated image reads; QA may access own image only.
+      // Evaluate shared deletion lock once; Cloud Storage cross-service lookups are bounded.
+      allow read: if signedInUnlocked() && (legacy() || (reviewQA() && ownImage()));
+      // QA image mutations use the verified Callable and account lease.
+      // Published v1 remains compatible until the separate strict cutover.
+      allow write: if signedInUnlocked() && ownImage() && legacy();
+    }
+  }
+}

@@ -8,6 +8,7 @@
 import SwiftUI
 import FirebaseAuth
 import FirebaseFirestore
+import FirebaseFunctions
 import FirebaseStorage
 import CoreImage.CIFilterBuiltins
 
@@ -19,6 +20,8 @@ struct GameRecordDetailView: View {
 
     /// ストレージViewModel
     @ObservedObject private var vm = StorageViewModel.shared
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    @State private var showingSubscriptionPlan = false
 
     /// 画面上で表示する最新の記録
     @State private var liveRecord: GameRecord
@@ -41,6 +44,7 @@ struct GameRecordDetailView: View {
     @State private var isShowingPlayerListSheet = false
     /// 参加メンバー管理シートの表示状態
     @State private var isShowingMemberManagementSheet = false
+    @State private var membershipOperationFailed = false
     /// プレビュー用に管理者判定を上書きするUID
     private let previewAdminUID: String?
 
@@ -62,6 +66,8 @@ struct GameRecordDetailView: View {
     /// 管理者のUID
     private var ownerUID: String? { liveRecord.createdBy }
 
+    private var canManage: Bool { isAdmin && subscription.state(for: myUID).isPaid() }
+
     /// 管理者かどうか
     private var isAdmin: Bool {
         guard let ownerUID else { return false }
@@ -76,6 +82,9 @@ struct GameRecordDetailView: View {
     /// 画面の本体
     var body: some View {
         content
+            .sheet(isPresented: $showingSubscriptionPlan) {
+                NavigationStack { SubscriptionDraftView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingSubscriptionPlan = false } } } }
+            }
             .sheet(isPresented: $isShowingInviteSheet) {
                 NavigationStack {
                     InviteView(inviteCode: liveRecord.inviteCode)
@@ -84,7 +93,7 @@ struct GameRecordDetailView: View {
             .sheet(isPresented: $isShowingPlayerListSheet) {
                 if let id = liveRecord.id ?? record.id {
                     NavigationStack {
-                        PlayerListView(recordID: id)
+                        PlayerListView(recordID: id, ownerUID: ownerUID)
                     }
                 } else {
                     NavigationStack {
@@ -105,6 +114,7 @@ struct GameRecordDetailView: View {
                             ownerUID: ownerUID,
                             myUID: myUID,
                             isAdmin: isAdmin,
+                            operationFailed: $membershipOperationFailed,
                             onApprove: { pending in
                                 Task { await approvePendingMember(pending) }
                             },
@@ -129,7 +139,7 @@ struct GameRecordDetailView: View {
                 NavigationStack {
                     EditRecordSheet(
                         record: liveRecord,
-                        canEdit: isAdmin,
+                        canEdit: canManage,
                         onSave: updateRecord
                     )
                 }
@@ -151,9 +161,9 @@ struct GameRecordDetailView: View {
             if isAdmin {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        isShowingEditSheet = true
+                        if canManage { isShowingEditSheet = true } else { showingSubscriptionPlan = true }
                     } label: {
-                        Text("編集")
+                        Text(canManage ? "編集" : "編集（管理者プラン）")
                     }
                 }
             }
@@ -163,8 +173,8 @@ struct GameRecordDetailView: View {
                 vm.startGameResults(for: id)
             }
 
-            if vm.members.isEmpty {
-                vm.startMembers()
+            if isLiveUpdateEnabled, let id = liveRecord.id {
+                vm.startMembers(for: id)
             }
 
             if isLiveUpdateEnabled {
@@ -180,6 +190,11 @@ struct GameRecordDetailView: View {
             playersListener = nil
             pendingMembersListener?.remove()
             pendingMembersListener = nil
+        }
+        .onChange(of: isShowingMemberManagementSheet) { _, isPresented in
+            if isPresented, let recordID = liveRecord.id {
+                vm.startMembers(for: recordID)
+            }
         }
         .onChange(of: isShowingInviteSheet) { _, isPresented in
             guard isLiveUpdateEnabled else { return }
@@ -223,7 +238,17 @@ struct GameRecordDetailView: View {
             do {
                 let updated = try snap.data(as: GameRecord.self)
                 DispatchQueue.main.async {
+                    let changed = self.liveRecord.memberIDs != updated.memberIDs || self.liveRecord.createdBy != updated.createdBy
                     self.liveRecord = updated
+                    if changed {
+                        vm.startMembers(for: recordID)
+                        if isAdmin { startPendingMembersListenerIfNeeded() }
+                        else {
+                            pendingMembersListener?.remove()
+                            pendingMembersListener = nil
+                            pendingMembers = []
+                        }
+                    }
                 }
             } catch {
                 print("❌ decode GameRecord error:", error)
@@ -250,7 +275,8 @@ struct GameRecordDetailView: View {
                 print("❌ players listener error:", error)
                 return
             }
-            let count = snap?.documents.count ?? 0
+            let count = snap?.documents.compactMap { try? $0.data(as: Player.self) }
+                .filter { !$0.isArchived }.count ?? 0
             DispatchQueue.main.async {
                 self.playerCount = count
             }
@@ -284,6 +310,7 @@ struct GameRecordDetailView: View {
 
             DispatchQueue.main.async {
                 self.pendingMembers = list
+                vm.startMembers(for: recordID)
             }
         }
     }
@@ -380,6 +407,12 @@ struct GameRecordDetailView: View {
                 menuLabel("参加メンバー", icon: "person.2.fill",
                           detail: "参加中: \(liveRecord.memberIDs.count)人", opensSheet: true)
             }
+
+            Link(destination: ContentSafety.supportURL) {
+                menuLabel("記録の不適切な内容を通報", icon: "flag")
+            }
+            Text("サポートフォームで雀レートを選び、対象の記録名・表示名・問題の内容を記入してください。パスワードや招待コードは送らないでください。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -471,13 +504,18 @@ struct GameRecordDetailView: View {
     /// 記録情報を更新する
     @MainActor
     private func updateRecord(title: String, description: String?) async throws {
-        guard isAdmin, let recordID = liveRecord.id else {
+        guard canManage, let recordID = liveRecord.id else {
             throw RecordUpdateError.notEditable
         }
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDesc = description?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmedTitle != liveRecord.title { try ContentSafety.require(trimmedTitle) }
+        if trimmedDesc != liveRecord.description {
+            try ContentSafety.require(trimmedDesc ?? "", maxLength: 2000, allowEmpty: true)
+        }
 
         var data: [String: Any] = [
             "title": trimmedTitle,
@@ -496,85 +534,36 @@ struct GameRecordDetailView: View {
             .updateData(data)
     }
 
-    /// メンバーを記録から削除する
+    /// メンバーを記録から削除する。権限と所属の再確認はサーバーで行う。
     @MainActor
     private func removeMemberFromRecord(_ member: Member) async {
-        guard isAdmin else { return }
-        guard let recordID = liveRecord.id else { return }
-        guard let targetUID = member.id else { return }
-        guard let myUID else { return }
-
-        guard targetUID != myUID else { return }
-
-        guard liveRecord.memberIDs.count > 1 else { return }
-
-        do {
-            try await Firestore.firestore()
-                .collection("gameRecords")
-                .document(recordID)
-                .updateData([
-                    "memberIDs": FieldValue.arrayRemove([targetUID]),
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
-        } catch {
-            print("❌ removeMemberFromRecord error:", error)
-        }
+        guard isAdmin, let recordID = liveRecord.id, let targetUID = member.id else { return }
+        await changeMembership("removeGameRecordMember", recordID: recordID, targetUID: targetUID)
     }
 
-    /// 参加申請を承認する
+    /// 参加申請を承認する。退会ロックと競合する場合はサーバーが拒否する。
     @MainActor
     private func approvePendingMember(_ pending: PendingMember) async {
-        guard isAdmin else { return }
-        guard let recordID = liveRecord.id else { return }
-        let targetUID = pending.memberID
-
-        let db = Firestore.firestore()
-        let recordRef = db.collection("gameRecords").document(recordID)
-        let pendingRef = recordRef.collection("pendingMembers").document(targetUID)
-
-        do {
-            _ = try await db.runTransaction { transaction, errorPointer -> Any? in
-                do {
-                    let current = try transaction.getDocument(recordRef)
-                    var memberIDs = current.data()?["memberIDs"] as? [String] ?? []
-                    if !memberIDs.contains(targetUID) {
-                        memberIDs.append(targetUID)
-                        transaction.updateData(
-                            [
-                                "memberIDs": memberIDs,
-                                "updatedAt": FieldValue.serverTimestamp()
-                            ],
-                            forDocument: recordRef
-                        )
-                    }
-                    transaction.deleteDocument(pendingRef)
-                } catch {
-                    errorPointer?.pointee = error as NSError
-                    return nil
-                }
-                return nil
-            }
-        } catch {
-            print("❌ approvePendingMember error:", error)
-        }
+        guard isAdmin, let recordID = liveRecord.id else { return }
+        await changeMembership("approveGameRecordMember", recordID: recordID, targetUID: pending.memberID)
     }
 
     /// 参加申請を却下する
     @MainActor
     private func rejectPendingMember(_ pending: PendingMember) async {
-        guard isAdmin else { return }
-        guard let recordID = liveRecord.id else { return }
-        let targetUID = pending.memberID
+        guard isAdmin, let recordID = liveRecord.id else { return }
+        await changeMembership("rejectGameRecordMember", recordID: recordID, targetUID: pending.memberID)
+    }
 
+    @MainActor
+    private func changeMembership(_ name: String, recordID: String, targetUID: String) async {
         do {
-            try await Firestore.firestore()
-                .collection("gameRecords")
-                .document(recordID)
-                .collection("pendingMembers")
-                .document(targetUID)
-                .delete()
+            _ = try await Functions.functions(region: "asia-northeast2")
+                .httpsCallable(name)
+                .call(["recordID": recordID, "targetUID": targetUID])
         } catch {
-            print("❌ rejectPendingMember error:", error)
+            print("❌ membership operation error:", error)
+            membershipOperationFailed = true
         }
     }
 }
@@ -587,6 +576,7 @@ private struct MemberManagementSheet: View {
     let ownerUID: String?
     let myUID: String?
     let isAdmin: Bool
+    @Binding var operationFailed: Bool
     let onApprove: (PendingMember) -> Void
     let onReject: (PendingMember) -> Void
     let onRemove: (Member) -> Void
@@ -594,6 +584,10 @@ private struct MemberManagementSheet: View {
     @ObservedObject private var vm = StorageViewModel.shared
     @Environment(\.dismiss) private var dismiss
 
+    @AppStorage(LocalMemberBlockList.storageKey) private var blockData = Data()
+
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    private var canApprove: Bool { isAdmin && subscription.state(for: myUID).isPaid() }
     @State private var pendingApprove: PendingMember? = nil
     @State private var pendingRemove: Member? = nil
     @State private var isShowingApproveConfirm = false
@@ -602,14 +596,19 @@ private struct MemberManagementSheet: View {
     var body: some View {
         List {
             Section(header: Text("参加中メンバー")) {
-                if approvedMembers.isEmpty {
-                    Text("参加中のメンバーがいません。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
+                switch membersPresentation {
+                case .loading, .failed, .empty:
+                    membersStatusRow
+                case .rows(let missing):
+                    if missing > 0 { membersStatusRow }
+
                     ForEach(approvedMembers) { member in
                         HStack(spacing: 12) {
-                            MemberIconView(iconURLString: member.iconURL)
+                            if isBlocked(member.id) {
+                                blockedIcon
+                            } else {
+                                MemberIconView(recordID: recordID, memberID: member.id, iconPath: member.iconPath, avatarID: member.avatarID)
+                            }
                             HStack(spacing: 8) {
                                 Text(displayName(for: member))
                                     .lineLimit(1)
@@ -619,6 +618,7 @@ private struct MemberManagementSheet: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            memberActions(member.id)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if shouldAllowRemoveApproved(member) {
@@ -637,6 +637,7 @@ private struct MemberManagementSheet: View {
 
             if isAdmin {
                 Section(header: Text("承認待ち")) {
+                    if !canApprove { SubscriptionPermissionNotice(ownerUID: ownerUID) }
                     if pendingMembersForDisplay.isEmpty {
                         Text("承認待ちの申請はありません。")
                             .font(.caption)
@@ -644,9 +645,13 @@ private struct MemberManagementSheet: View {
                     } else {
                         ForEach(pendingMembersForDisplay) { item in
                             HStack(spacing: 12) {
-                                MemberIconView(iconURLString: item.member?.iconURL)
+                                if isBlocked(item.pending.memberID) {
+                                    blockedIcon
+                                } else {
+                                    MemberIconView(recordID: recordID, memberID: item.member?.id, iconPath: item.member?.iconPath, avatarID: item.member?.avatarID)
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.displayName)
+                                    Text(isBlocked(item.pending.memberID) ? "ブロック中のユーザー" : ContentSafety.safelyDisplayedName(item.displayName))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                     Text("参加申請中")
@@ -660,6 +665,8 @@ private struct MemberManagementSheet: View {
                                     isShowingApproveConfirm = true
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .disabled(!canApprove || isBlocked(item.pending.memberID))
+                                memberActions(item.pending.memberID)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button {
@@ -699,7 +706,7 @@ private struct MemberManagementSheet: View {
         ) { pending in
             Button("キャンセル", role: .cancel) { }
             Button("OK") {
-                onApprove(pending)
+                if canApprove && !isBlocked(pending.memberID) { onApprove(pending) }
             }
         }
         .alert(
@@ -718,10 +725,28 @@ private struct MemberManagementSheet: View {
                 }
             }
         }
+        .alert("操作を完了できませんでした", isPresented: $operationFailed) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("最新の参加状況と通信状況をご確認の上、再度お試しください。")
+        }
+    }
+
+    private var membersPresentation: MemberProfilesLoadState.Presentation {
+        vm.memberProfilesLoad.presentation(for: recordID, expectedIDs: memberIDs,
+                                           loadedIDs: approvedMembers.compactMap(\.id))
+    }
+
+    private var membersStatusRow: some View {
+        MemberProfilesStatusRow(presentation: membersPresentation) {
+            vm.startMembers(for: recordID)
+        }
     }
 
     private var approvedMembers: [Member] {
-        vm.members
+        guard vm.memberProfilesLoad.scope == recordID,
+              vm.memberProfilesLoad.status == .loaded else { return [] }
+        return vm.members
             .filter { member in
                 guard let mid = member.id else { return false }
                 return memberIDs.contains(mid)
@@ -731,7 +756,8 @@ private struct MemberManagementSheet: View {
 
     private var pendingMembersForDisplay: [PendingMemberDisplay] {
         pendingMembers.compactMap { pending in
-            let member = vm.members.first { $0.id == pending.memberID }
+            let member = vm.memberProfilesLoad.scope == recordID && vm.memberProfilesLoad.status == .loaded
+                ? vm.members.first { $0.id == pending.memberID } : nil
             return PendingMemberDisplay(
                 id: pending.id ?? pending.memberID,
                 pending: pending,
@@ -740,13 +766,41 @@ private struct MemberManagementSheet: View {
         }
     }
 
-    private func displayName(for member: Member) -> String {
-        guard let mid = member.id else { return member.name }
-        if mid == myUID {
-            return "\(member.name)（自分）"
-        } else {
-            return member.name
+    private func isBlocked(_ uid: String?) -> Bool {
+        guard let uid else { return false }
+        return LocalMemberBlockList.members(in: blockData, owner: myUID).contains(uid)
+    }
+
+    private var blockedIcon: some View {
+        Image(systemName: "person.crop.circle.badge.xmark")
+            .font(.system(size: 28))
+            .foregroundStyle(.secondary)
+            .frame(width: 34, height: 34)
+            .accessibilityLabel("プロフィール非表示")
+    }
+
+    @ViewBuilder
+    private func memberActions(_ uid: String?) -> some View {
+        if let uid, let myUID, uid != myUID {
+            Menu {
+                Button(isBlocked(uid) ? "ブロック解除" : "プロフィールをブロック") {
+                    blockData = LocalMemberBlockList.toggle(uid, owner: myUID, in: blockData)
+                }
+                Link(destination: ContentSafety.supportURL) {
+                    Label("不適切な内容を通報（サポート）", systemImage: "flag")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("メンバーのブロック・通報")
+            }
+            .buttonStyle(.borderless)
         }
+    }
+
+    private func displayName(for member: Member) -> String {
+        if isBlocked(member.id) { return "ブロック中のユーザー" }
+        let name = ContentSafety.safelyDisplayedName(member.name)
+        return member.id != nil && member.id == myUID ? "\(name)（自分）" : name
     }
 
     private func isOwner(_ member: Member) -> Bool {
@@ -946,7 +1000,7 @@ private struct EditRecordSheet: View {
                 dismiss()
             } catch {
                 showPendingAlert = false
-                errorMessage = "保存できませんでした。通信状況と編集権限を確認して、もう一度お試しください。"
+                errorMessage = error is ContentSafety.RejectedText ? error.localizedDescription : "保存できませんでした。通信状況と編集権限を確認して、もう一度お試しください。"
             }
         }
     }
@@ -954,22 +1008,20 @@ private struct EditRecordSheet: View {
 
 /// メンバーのアイコン表示
 private struct MemberIconView: View {
-
-    /// アイコンURL
-    let iconURLString: String?
-
-    /// 読み込み済み画像
+    let recordID: String
+    let memberID: String?
+    let iconPath: String?
+    let avatarID: String?
+    private var preset: PresetAvatar? { avatarID.flatMap(PresetAvatar.init(rawValue:)) }
     @State private var uiImage: UIImage? = nil
-    /// 読み込み中フラグ
-    @State private var isLoading: Bool = false
 
-    /// 表示サイズ
-    private let size: CGFloat = 34
+    private var imageIdentity: String { "\(recordID)|\(memberID ?? "")|\(iconPath ?? "")|\(avatarID ?? "")" }
 
-    /// 画面の本体
     var body: some View {
         Group {
-            if let uiImage {
+            if let preset {
+                PresetAvatarView(avatar: preset)
+            } else if let uiImage {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
@@ -980,52 +1032,30 @@ private struct MemberIconView: View {
                     .foregroundColor(.secondary)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: 34, height: 34)
         .clipShape(Circle())
         .overlay(Circle().stroke(Color.gray.opacity(0.25), lineWidth: 1))
-        .task {
-            await loadIfNeeded()
-        }
+        .task(id: imageIdentity) { await loadImage() }
     }
 
-    /// アイコンを読み込む
-    private func loadIfNeeded() async {
-        let urlString = await MainActor.run { () -> String? in
-            guard uiImage == nil, !isLoading else { return nil }
-            guard let iconURLString, !iconURLString.isEmpty else { return nil }
-            isLoading = true
-            return iconURLString
-        }
-        guard let urlString else { return }
-
-        defer {
-            Task { @MainActor in
-                isLoading = false
-            }
-        }
-
+    @MainActor
+    private func loadImage() async {
+        uiImage = nil
+        guard preset == nil, let memberID, ProfileImagePath.validated(iconPath, uid: memberID) != nil,
+              let current = Auth.auth().currentUser else { return }
         do {
-            if Task.isCancelled { return }
-            let finalURL = try await resolveURL(urlString)
-            let (data, _) = try await URLSession.shared.data(from: finalURL)
-            if Task.isCancelled { return }
-            guard let img = UIImage(data: data) else { return }
-            await MainActor.run {
-                uiImage = img
+            let data: Data?
+            if current.uid == memberID {
+                data = try await FirestoreStorage().fetchOwnProfileImage()
+            } else {
+                data = try await FirestoreStorage().fetchSharedProfileImage(recordID: recordID, memberID: memberID)
             }
+            guard !Task.isCancelled, Auth.auth().currentUser === current, let data else { return }
+            guard let image = UIImage(data: data), await ProfileImageSafety.mayDisplay(image),
+                  !Task.isCancelled, Auth.auth().currentUser === current else { return }
+            uiImage = image
         } catch {
-        }
-    }
-
-    /// URLを解決する
-    private func resolveURL(_ iconURLString: String) async throws -> URL {
-        if iconURLString.hasPrefix("gs://") {
-            let ref = Storage.storage().reference(forURL: iconURLString)
-            return try await ref.downloadURL()
-        } else if let url = URL(string: iconURLString) {
-            return url
-        } else {
-            throw URLError(.badURL)
+            // 匿名ダウンロードURLや他人のStorage pathへフォールバックしない。
         }
     }
 }
@@ -1145,6 +1175,7 @@ private struct GameRecordDetailPreviewHost: View {
             record: PreviewData.previewDetailRecord,
             previewAdminUID: PreviewData.previewDetailRecord.createdBy
         )
+            .environmentObject(SubscriptionEntitlementReader())
             .task { @MainActor in
                 vm.members = PreviewData.previewMembers
                 vm.gameResults = PreviewData.previewGameResults

@@ -20,10 +20,14 @@ struct AddGameRecordView: View {
     @State private var description: String = ""
     /// 上限到達アラート表示フラグ
     @State private var showLimitAlert = false
+    @State private var isCreating = false
+    @State private var creationError: String?
+    @State private var createRequestID = UUID()
+    @State private var requestDate = Date()
 
     /// 作成可能かどうか
     private var canCreate: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasReachedRecordLimit
+        !isCreating && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasReachedRecordLimit
     }
 
     /// 記録数の上限に達しているか
@@ -78,9 +82,9 @@ struct AddGameRecordView: View {
                 HStack {
                     Spacer()
                     Button {
-                        createRecord()
+                        Task { await createRecord() }
                     } label: {
-                        Text("作成")
+                        Text(isCreating ? "作成中…" : "作成")
                             .font(.headline)
                             .padding(.horizontal, 40)
                             .padding(.vertical, 12)
@@ -101,8 +105,14 @@ struct AddGameRecordView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
+                    Button("キャンセル") { dismiss() }.disabled(isCreating)
                 }
+            }
+            .interactiveDismissDisabled(isCreating)
+            .alert("作成に失敗しました", isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
+                Button("OK", role: .cancel) { creationError = nil }
+            } message: {
+                Text(creationError ?? "")
             }
             .alert("上限に達しました", isPresented: $showLimitAlert) {
                 Button("OK", role: .cancel) {}
@@ -113,7 +123,9 @@ struct AddGameRecordView: View {
     }
 
     /// 対局記録を作成して閉じる
-    private func createRecord() {
+    @MainActor
+    private func createRecord() async {
+        guard !isCreating else { return }
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedTitle.isEmpty else {
@@ -125,13 +137,18 @@ struct AddGameRecordView: View {
             return
         }
 
-        vm.addGameRecord(
-            date: Date(),
-            title: trimmedTitle,
-            description: description.isEmpty ? nil : description
-        )
-
-        dismiss()
+        isCreating = true
+        defer { isCreating = false }
+        do {
+            try ContentSafety.require(trimmedTitle)
+            try ContentSafety.require(description, maxLength: 2000, allowEmpty: true)
+            try await vm.addGameRecord(date: requestDate, title: trimmedTitle,
+                                       description: description.isEmpty ? nil : description,
+                                       requestID: createRequestID)
+            dismiss()
+        } catch {
+            creationError = error.localizedDescription
+        }
     }
 }
 

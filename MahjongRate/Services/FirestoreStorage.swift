@@ -8,15 +8,15 @@
 import Foundation
 import FirebaseAuth
 import FirebaseFirestore
+import FirebaseFunctions
+import FirebaseStorage
+import FirebaseCore
 
 /// Firestoreアクセスを集約するストレージ層
 final class FirestoreStorage {
 
     /// Firestoreインスタンス
     private let db = Firestore.firestore()
-
-    /// 招待コード生成に使用する文字列
-    private let inviteCodeChars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
     /// リスナー不要時に使うダミー実装
     final class NoopListenerRegistration: NSObject, ListenerRegistration {
@@ -78,10 +78,9 @@ final class FirestoreStorage {
     }
 
     /// 自分のアイコン情報を更新する
-    func updateMyMemberIcon(iconURL: String?, iconPath: String?) async throws {
-        guard let user = Auth.auth().currentUser else {
-            print("❌ updateMyMemberIcon error: 未ログイン")
-            return
+    func updateMyMemberIcon(iconURL: String?, iconPath: String?, expectedUID: String) async throws {
+        guard let user = Auth.auth().currentUser, user.uid == expectedUID else {
+            throw NSError(domain: "MemberIcon", code: 1, userInfo: [NSLocalizedDescriptionKey: "対象アカウントが変わりました。再ログインしてください。"])
         }
 
         let ref = db.collection("members").document(user.uid)
@@ -103,28 +102,62 @@ final class FirestoreStorage {
         try await ref.setData(data, merge: true)
     }
 
-    /// 全メンバー一覧を取得する
-    func fetchMembers() async throws -> [Member] {
-        let snap = try await db.collection("members").getDocuments()
-        return snap.documents.compactMap { try? $0.data(as: Member.self) }
+    /// 記録に必要な表示プロフィールだけを取得する。メールを含む全ユーザー一覧は取得しない。
+    func fetchRecordMemberProfiles(recordID: String) async throws -> [Member] {
+        let response = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("getGameRecordMemberProfiles").call(["recordID": recordID])
+        guard let payload = response.data as? [String: Any],
+              let profiles = payload["profiles"] as? [[String: Any]] else {
+            throw NSError(domain: "RecordProfiles", code: 1, userInfo: [NSLocalizedDescriptionKey: "プロフィールを取得できませんでした。"])
+        }
+        return profiles.compactMap { profile in
+            guard let id = profile["id"] as? String, let name = profile["name"] as? String else { return nil }
+            return Member(id: id, name: name, email: nil, iconURL: nil,
+                          iconPath: ProfileImagePath.validated(profile["iconPath"] as? String, uid: id),
+                          avatarID: (profile["avatarID"] as? String).flatMap(PresetAvatar.init(rawValue:))?.rawValue)
+        }
     }
 
-    /// メンバー一覧の更新を購読する
-    @discardableResult
-    func subscribeMembers(
-        onUpdate: @escaping ([Member]) -> Void
-    ) -> ListenerRegistration {
-        return db.collection("members")
-            .addSnapshotListener { snap, error in
-                if let error = error {
-                    print("Firestore subscribeMembers エラー:", error)
-                    return
-                }
-                let list = snap?.documents.compactMap {
-                    try? $0.data(as: Member.self)
-                } ?? []
-                onUpdate(list)
-            }
+    /// 本人プロフィールから固定アバターIDのみ取得する。未登録/旧形式はnil。
+    func fetchOwnAvatar() async throws -> PresetAvatar? {
+        guard let user = Auth.auth().currentUser else { throw CancellationError() }
+        let doc = try await db.collection("members").document(user.uid).getDocument(source: .server)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        return (doc.data()?["avatarID"] as? String).flatMap(PresetAvatar.init(rawValue:))
+    }
+
+    /// 本人の画像を認証済みStorage SDKだけで読む。旧URLは固定パスの復元にのみ利用。
+    func fetchOwnProfileImage() async throws -> Data? {
+        guard let user = Auth.auth().currentUser,
+              let bucket = FirebaseApp.app()?.options.storageBucket else { throw CancellationError() }
+        let document = try await db.collection("members").document(user.uid).getDocument(source: .server)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        let member = document.data() ?? [:]
+        let path = ProfileImagePath.validated(member["iconPath"] as? String, uid: user.uid)
+            ?? ProfileImagePath.path(from: member["iconURL"] as? String, uid: user.uid, bucket: bucket)
+            ?? ProfileImagePath.path(from: user.photoURL?.absoluteString, uid: user.uid, bucket: bucket)
+        guard let path else { return nil }
+        let data = try await Storage.storage().reference().child(path)
+            .data(maxSize: Int64(ProfileImagePath.maximumBytes))
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        return data
+    }
+
+    /// 記録単位の所属・申請者確認はサーバー側で行う。URL/パスを送信しない。
+    func fetchSharedProfileImage(recordID: String, memberID: String) async throws -> Data? {
+        guard let user = Auth.auth().currentUser else { throw CancellationError() }
+        let response = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("getGameRecordMemberProfiles").call(["recordID": recordID, "memberID": memberID])
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        guard let payload = response.data as? [String: Any],
+              let encoded = payload["imageBase64"] as? String,
+              encoded.utf8.count <= ((ProfileImagePath.maximumBytes + 2) / 3) * 4,
+              let data = Data(base64Encoded: encoded), data.count <= ProfileImagePath.maximumBytes else { return nil }
+        return data
     }
 
     /// メンバーを削除する
@@ -140,32 +173,30 @@ final class FirestoreStorage {
         try ref.setData(from: record)
     }
 
-    /// 既存と重複しない招待コードを生成する
-    func generateUniqueInviteCode(
-        length: Int = 8,
-        maxAttempts: Int = 10
-    ) async throws -> String {
-        for _ in 0..<maxAttempts {
-            let code = String((0..<length).compactMap { _ in inviteCodeChars.randomElement() })
-            let snap = try await db.collection("gameRecords")
-                .whereField("inviteCode", isEqualTo: code)
-                .limit(to: 1)
-                .getDocuments()
-            if snap.documents.isEmpty {
-                return code
-            }
+    /// IDトークンのサーバー設定クレームで記録一覧の検索範囲を選択する。
+    /// 取得失敗時に通常検索へフォールバックしない。認可自体はサーバー側の Rules が担う。
+    private func gameRecordsQuery(for user: User) async throws -> Query {
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        // 有効なSDKキャッシュトークンを再利用し、期限切れ時の更新はSDKに委ねる。
+        // 取得不能なら検索を中止する。クレーム変更後のQA認可はサーバー側allowlistでも拒否する。
+        let token = try await user.getIDTokenResult()
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        let scope = try RecordQueryScope(claims: token.claims)
+        let query = db.collection("gameRecords").whereField("memberIDs", arrayContains: user.uid)
+        switch scope {
+        case .normal: return query.whereField("reviewQA", isEqualTo: false)
+        case .reviewQA: return query.whereField("reviewQA", isEqualTo: true)
         }
-        throw NSError(domain: "InviteCode", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "招待コードの生成に失敗しました。"
-        ])
     }
 
     /// 参加中の対局記録を取得する
     func fetchGameRecords() async throws -> [GameRecord] {
-        guard let uid = Auth.auth().currentUser?.uid else { return [] }
-        let snap = try await db.collection("gameRecords")
-            .whereField("memberIDs", arrayContains: uid)
-            .getDocuments()
+        guard let user = Auth.auth().currentUser else { throw CancellationError() }
+        let query = try await gameRecordsQuery(for: user)
+        let snap = try await query.getDocuments()
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
 
         var list = snap.documents.compactMap { try? $0.data(as: GameRecord.self) }
 
@@ -181,13 +212,16 @@ final class FirestoreStorage {
     /// 対局記録の更新を購読する
     @discardableResult
     func subscribeGameRecords(
-        uid: String,
+        user: User,
         onUpdate: @escaping (Result<(records: [GameRecord], cached: Bool, unreadable: Int), Error>) -> Void
-    ) -> ListenerRegistration {
-        db.collection("gameRecords")
-            .whereField("memberIDs", arrayContains: uid)
+    ) async throws -> ListenerRegistration {
+        let query = try await gameRecordsQuery(for: user)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === user else { throw CancellationError() }
+        return query
             // 空キャッシュの後でサーバーも0件なら、メタデータだけが変化する。
             .addSnapshotListener(includeMetadataChanges: true) { snap, error in
+                guard Auth.auth().currentUser === user else { return }
                 if let error {
                     onUpdate(.failure(error))
                     return
@@ -200,29 +234,10 @@ final class FirestoreStorage {
             }
     }
 
-    /// 対局記録と関連データを削除する
+    /// 記録退出・最終退出時の削除はサーバー側のロックとトランザクションに集約する。
     func deleteGameRecord(id: String) async throws {
-        let recordRef = db.collection("gameRecords").document(id)
-
-        let playersSnap = try await recordRef.collection("players").getDocuments()
-        for playerDoc in playersSnap.documents {
-            try await playerDoc.reference.delete()
-        }
-
-        let resultsSnap = try await recordRef.collection("gameResults").getDocuments()
-        for resultDoc in resultsSnap.documents {
-            let roundsSnap = try await resultDoc.reference.collection("gameRounds").getDocuments()
-            for roundDoc in roundsSnap.documents {
-                let scoresSnap = try await roundDoc.reference.collection("scores").getDocuments()
-                for scoreDoc in scoresSnap.documents {
-                    try await scoreDoc.reference.delete()
-                }
-                try await roundDoc.reference.delete()
-            }
-            try await resultDoc.reference.delete()
-        }
-
-        try await recordRef.delete()
+        _ = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("leaveGameRecord").call(["recordID": id])
     }
 
     /// 対局記録の更新日時を更新する
@@ -236,12 +251,7 @@ final class FirestoreStorage {
 
     /// 対局結果を追加する
     func addGameResult(_ result: GameResult, to recordID: String) async throws {
-        let col = db.collection("gameRecords")
-            .document(recordID)
-            .collection("gameResults")
-        let ref = result.id.flatMap { col.document($0) } ?? col.document()
-        try ref.setData(from: result)
-        try await gameRecordUpdatedAt(recordID: recordID)
+        try await CatalogTransactionStore(recordID: recordID).createResult(result)
     }
 
     /// 対局結果を取得する
@@ -284,22 +294,19 @@ final class FirestoreStorage {
 
     /// 対局結果と関連データを削除する
     func deleteGameResult(recordID: String, resultID: String) async throws {
-        let resultRef = db.collection("gameRecords")
-            .document(recordID)
-            .collection("gameResults")
-            .document(resultID)
+        try await deleteThroughServer("deleteGameResult", payload: ["recordID": recordID, "resultID": resultID])
+    }
 
-        let roundsSnap = try await resultRef.collection("gameRounds").getDocuments()
-        for roundDoc in roundsSnap.documents {
-            let scoresSnap = try await roundDoc.reference.collection("scores").getDocuments()
-            for scoreDoc in scoresSnap.documents {
-                try await scoreDoc.reference.delete()
-            }
-            try await roundDoc.reference.delete()
+    /// 親子の全削除は信頼されたサーバーだけに委譲する。応答確認前に成功扱いしない。
+    private func deleteThroughServer(_ function: String, payload: [String: String]) async throws {
+        guard let current = Auth.auth().currentUser, current.isEmailVerified else {
+            throw NSError(domain: "RecordDeletion", code: 1, userInfo: [NSLocalizedDescriptionKey: "ログイン状態を確認してください。"])
         }
-        try await resultRef.delete()
-
-        try await gameRecordUpdatedAt(recordID: recordID)
+        let response = try await Functions.functions(region: "asia-northeast2").httpsCallable(function).call(payload)
+        guard Auth.auth().currentUser === current,
+              let data = response.data as? [String: Any], data["ok"] as? Bool == true else {
+            throw NSError(domain: "RecordDeletion", code: 2, userInfo: [NSLocalizedDescriptionKey: "削除の完了を確認できませんでした。記録一覧を更新してください。"])
+        }
     }
 
     /// プレイヤー一覧の更新を購読する
@@ -331,54 +338,20 @@ final class FirestoreStorage {
     /// プレイヤーを追加する
     func addPlayer(
         to recordID: String,
-        name: String
+        name: String,
+        submissionID: String? = nil
     ) async throws -> Player {
-
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !recordID.isEmpty, !trimmed.isEmpty else {
-            throw URLError(.badURL)
-        }
-
-        let ref = db.collection("gameRecords")
-            .document(recordID)
-            .collection("players")
-            .document()
-
-        let player = Player(id: ref.documentID, name: trimmed)
-        try ref.setData(from: player)
-        return player
+        try await CatalogTransactionStore(recordID: recordID).createPlayer(name: name, submissionID: submissionID)
     }
 
     /// プレイヤー名を更新する
-    func updatePlayer(
-        in recordID: String,
-        playerID: String,
-        name: String
-    ) async throws {
-
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !recordID.isEmpty, !playerID.isEmpty, !trimmed.isEmpty else { return }
-
-        try await db.collection("gameRecords")
-            .document(recordID)
-            .collection("players")
-            .document(playerID)
-            .updateData(["name": trimmed])
+    func updatePlayer(in recordID: String, playerID: String, name: String) async throws {
+        try await CatalogTransactionStore(recordID: recordID).renamePlayer(playerID: playerID, name: name)
     }
 
-    /// プレイヤーを削除する
-    func deletePlayer(
-        in recordID: String,
-        playerID: String
-    ) async throws {
-
-        guard !recordID.isEmpty, !playerID.isEmpty else { return }
-
-        try await db.collection("gameRecords")
-            .document(recordID)
-            .collection("players")
-            .document(playerID)
-            .delete()
+    /// プレイヤーを退避し、過去のデータ参照を保持する
+    func deletePlayer(in recordID: String, playerID: String) async throws {
+        try await CatalogTransactionStore(recordID: recordID).archivePlayer(playerID: playerID)
     }
 
     /// 指定プレイヤーのスコアが存在するかどうか
@@ -388,14 +361,18 @@ final class FirestoreStorage {
     ) async throws -> Bool {
         guard !recordID.isEmpty, !playerID.isEmpty else { return false }
 
-        let snap = try await db
-            .collectionGroup("scores")
-            .whereField("gameRecordID", isEqualTo: recordID)
-            .whereField("playerID", isEqualTo: playerID)
-            .limit(to: 1)
-            .getDocuments()
-
-        return !snap.documents.isEmpty
+        // Rules はクエリの結果を後から絞り込めない。所属記録の直下だけを問い合わせる。
+        let record = db.collection("gameRecords").document(recordID)
+        let results = try await record.collection("gameResults").getDocuments(source: .server)
+        for result in results.documents {
+            let rounds = try await result.reference.collection("gameRounds").getDocuments(source: .server)
+            for round in rounds.documents {
+                let match = try await round.reference.collection("scores")
+                    .whereField("playerID", isEqualTo: playerID).limit(to: 1).getDocuments(source: .server)
+                if !match.documents.isEmpty { return true }
+            }
+        }
+        return false
     }
 
     /// ラウンドを追加する
@@ -461,17 +438,7 @@ final class FirestoreStorage {
         recordID: String,
         resultID: String
     ) async throws {
-        let ref = db.collection("gameRecords")
-            .document(recordID)
-            .collection("gameResults")
-            .document(resultID)
-            .collection("gameRounds")
-            .document(id)
-        let scoresSnap = try await ref.collection("scores").getDocuments()
-        for scoreDoc in scoresSnap.documents {
-            try await scoreDoc.reference.delete()
-        }
-        try await ref.delete()
+        try await deleteThroughServer("deleteGameRound", payload: ["recordID": recordID, "resultID": resultID, "roundID": id])
     }
 
     /// スコアを追加する
@@ -485,6 +452,14 @@ final class FirestoreStorage {
             .collection("scores")
         let ref = score.id.flatMap { col.document($0) } ?? col.document()
         try ref.setData(from: score)
+    }
+
+    /// 旧形式で欠けている任意の更新日時だけを、読み取り時に補う。
+    /// 必須項目や不正値は置き換えず、Firestoreにも書き戻さない。
+    static func decodeScore(_ document: QueryDocumentSnapshot) throws -> Score {
+        var data = document.data()
+        if data["updatedAt"] == nil { data["updatedAt"] = NSNull() }
+        return try Firestore.Decoder().decode(Score.self, from: data, in: document.reference)
     }
 
     /// スコア一覧を取得する
@@ -501,7 +476,7 @@ final class FirestoreStorage {
             .document(roundID)
             .collection("scores")
             .getDocuments()
-        return snap.documents.compactMap { try? $0.data(as: Score.self) }
+        return try snap.documents.map(Self.decodeScore)
     }
 
     /// スコア一覧の更新を購読する
@@ -510,6 +485,7 @@ final class FirestoreStorage {
         for recordID: String,
         resultID: String,
         roundID: String,
+        onInvalid: (() -> Void)? = nil,
         onUpdate: @escaping ([Score]) -> Void
     ) -> ListenerRegistration {
 
@@ -528,12 +504,17 @@ final class FirestoreStorage {
             .addSnapshotListener { snap, error in
                 if let error = error {
                     print("Firestore subscribeScores エラー:", error)
+                    onInvalid?()
                     return
                 }
-                let list = snap?.documents.compactMap {
-                    try? $0.data(as: Score.self)
-                } ?? []
-                onUpdate(list)
+                guard let snap else { onInvalid?(); return }
+                do {
+                    onUpdate(try snap.documents.map(Self.decodeScore))
+                } catch {
+                    // 不正な必須項目を0点や欠席に変更せず、集計画面に無効状態を伝える。
+                    print("Firestore subscribeScores decode error:", error)
+                    onInvalid?()
+                }
             }
     }
 
@@ -575,24 +556,28 @@ extension FirestoreStorage {
             let rounds = try await doc.reference.collection("gameRounds").getDocuments()
             // 同じ対局内では局の取得順が順位や合計点に影響しない。
             // 対局単位で読み込み、全局の通信が直列になるのを避ける。
-            let scores = try await withThrowingTaskGroup(of: QuerySnapshot.self) { group in
-                for round in rounds.documents {
-                    let ref = round.reference.collection("scores")
+            var models: [(GameRound, DocumentReference)] = []
+            for row in rounds.documents {
+                if let model = try? row.data(as: GameRound.self),
+                   model.gameRecordID == recordID, model.gameResultID == doc.documentID {
+                    models.append((model, row.reference))
+                } else {
+                    excluded += 1
+                }
+            }
+            let scores = try await withThrowingTaskGroup(of: (GameRound, QuerySnapshot).self) { group in
+                for (model, reference) in models {
+                    let ref = reference.collection("scores")
                     group.addTask {
                         try Task.checkCancellation()
-                        return try await ref.getDocuments()
+                        return (model, try await ref.getDocuments(source: .server))
                     }
                 }
-                var values: [[Score]] = []
-                for try await snap in group {
-                    let scores = try snap.documents.map { document in
-                        // 欠けたキーはデコード用のコピーにだけ補い、Firestoreには書き戻さない。
-                        // 更新日時のない記録も集計対象にする。
-                        var data = document.data()
-                        if data["updatedAt"] == nil { data["updatedAt"] = NSNull() }
-                        return try Firestore.Decoder().decode(Score.self, from: data, in: document.reference)
-                    }
-                    values.append(scores)
+                var values: [RoundScoreSnapshot] = []
+                for try await (model, snap) in group {
+                    // 変換不能な局も除外数として残し、他の有効局の統計は継続する。
+                    let scores = (try? snap.documents.map(Self.decodeScore)) ?? []
+                    values.append(RoundScoreSnapshot(expectedPlayerIDs: model.playerIDs, roundID: model.id, scores: scores))
                 }
                 return values
             }

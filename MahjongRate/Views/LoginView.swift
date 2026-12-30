@@ -21,7 +21,7 @@ struct LoginView: View {
     /// 利用規約の表示状態
     @State private var showingTerms = false
     /// プライバシーポリシーのURL
-    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/")
+    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/v2/")
 
     /// エラーメッセージ
     @State private var alertMessage: String? = nil
@@ -105,6 +105,8 @@ struct LoginView: View {
                         .foregroundColor(.blue)
                 }
             }
+            Link("お問い合わせ・不適切な内容の通報", destination: ContentSafety.supportURL)
+                .font(.footnote)
         }
         .padding()
         .loadingOverlay(isPresented: isSigningIn, message: "ログイン中…")

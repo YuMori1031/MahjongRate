@@ -24,6 +24,8 @@ struct GameSessionListView: View {
     @State private var pendingDeleteSession: GameResult? = nil
     /// 削除確認ダイアログの表示状態
     @State private var isShowingDeleteConfirm: Bool = false
+    @State private var sessionDeletionError: String?
+    @State private var isDeletingSession = false
     /// 対局結果上限アラート表示状態
     @State private var isShowingSessionLimitAlert: Bool = false
 
@@ -49,6 +51,10 @@ struct GameSessionListView: View {
 
     /// ログイン中のユーザーID
     private var myUID: String? { Auth.auth().currentUser?.uid }
+    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    private var canDeleteSessions: Bool {
+        SubscriptionPermissions.paidOwner(uid: myUID, owner: record.createdBy, state: subscription.state(for: myUID))
+    }
 
     /// 対局の追加や編集が可能かどうか
     private var canManageSessions: Bool {
@@ -115,6 +121,14 @@ struct GameSessionListView: View {
         } message: { session in
             Text("「\(session.title)」を削除します。")
         }
+        .alert("削除を完了できませんでした", isPresented: Binding(
+            get: { sessionDeletionError != nil },
+            set: { if !$0 { sessionDeletionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { sessionDeletionError = nil }
+        } message: {
+            Text(sessionDeletionError ?? "通信状況と契約状態をご確認ください。")
+        }
         .alert("上限に達しました", isPresented: $isShowingSessionLimitAlert) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -139,6 +153,8 @@ struct GameSessionListView: View {
                 }
             }
         }
+        // フローティング追加ボタンの下へ最終行が隠れないようにする。
+        .contentMargins(.bottom, 104, for: .scrollContent)
     }
 
     /// 指定月のセクションを生成する
@@ -157,7 +173,7 @@ struct GameSessionListView: View {
                 GameResultDetailView(
                     recordID: recordID,
                     resultID: resultID,
-                    initialTitle: session.title
+                    initialTitle: session.title, ownerUID: record.createdBy
                 )
             } else {
                 Text("ID が取得できませんでした。")
@@ -196,13 +212,14 @@ struct GameSessionListView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
-                guard canManageSessions else { return }
+                guard canDeleteSessions else { return }
                 pendingDeleteSession = session
                 isShowingDeleteConfirm = true
             } label: {
-                Label("削除", systemImage: "trash")
+                Label("削除（有料管理者）", systemImage: "trash")
             }
             .tint(.red)
+            .disabled(!canDeleteSessions)
         }
     }
 
@@ -318,14 +335,20 @@ struct GameSessionListView: View {
     /// 対局情報を削除する
     @MainActor
     private func deleteSession(_ session: GameResult) async {
-        guard canManageSessions else { return }
+        guard canDeleteSessions else {
+            sessionDeletionError = "契約状態と管理者権限をご確認ください。"
+            return
+        }
+        guard !isDeletingSession else { return }
+        isDeletingSession = true
+        defer { isDeletingSession = false }
         guard let recordID = record.id else { return }
         guard let sessionID = session.id else { return }
 
         do {
             try await FirestoreStorage().deleteGameResult(recordID: recordID, resultID: sessionID)
         } catch {
-            print("❌ deleteSession error:", error)
+            sessionDeletionError = error.localizedDescription
         }
     }
 }
@@ -377,5 +400,6 @@ private struct GameSessionListPreview: View {
                 )
             )
         }
+        .environmentObject(SubscriptionEntitlementReader())
     }
 }

@@ -41,8 +41,9 @@ struct AddGameSessionView: View {
     @State private var showAlert = false
     /// アラートメッセージ
     @State private var alertMessage = ""
-    /// 上限到達アラート表示フラグ
-    @State private var showLimitAlert = false
+    @State private var isSaving = false
+    /// 応答が途切れても、同じ画面での再保存は同じIDを使用する。
+    @State private var submissionID = UUID().uuidString
     /// プレイヤー選択シート表示フラグ
     @State private var isShowingPlayerPicker = false
 
@@ -59,7 +60,10 @@ struct AddGameSessionView: View {
     /// 保存可能かどうか
     private var canSave: Bool {
         if let rule, !rule.isValid || selectedPlayerIDs.count < rule.seats { return false }
-        return !trimmedTitle.isEmpty && !selectedPlayerIDs.isEmpty && !hasReachedSessionLimit
+        return CatalogTransactionStore.validText(trimmedTitle)
+            && (1...10).contains(selectedPlayerIDs.count)
+            && selectedPlayers.count == selectedPlayerIDs.count
+            && !isSaving
     }
 
     /// 対局結果数の上限に達しているか
@@ -84,6 +88,11 @@ struct AddGameSessionView: View {
                 Form {
                     Section(header: Text("対局情報")) {
                         TextField("タイトル", text: $title)
+                        if trimmedTitle.unicodeScalars.count > 200 {
+                            Text("タイトルは200文字以内にしてください。")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
 
                         HStack {
                             Image(systemName: "calendar").foregroundColor(.blue)
@@ -130,6 +139,11 @@ struct AddGameSessionView: View {
                                 }
                             }
                             .onDelete(perform: deleteSelectedPlayers)
+                            if selectedPlayers.count != selectedPlayerIDs.count {
+                                Text("読み込み未完了または削除済みのプレイヤーがあります。選択内容を確認してください。")
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
                         }
 
                         Button {
@@ -152,11 +166,13 @@ struct AddGameSessionView: View {
                         }
                     }
                 }
+                .disabled(isSaving)
                 .navigationTitle("対局記録を追加")
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("キャンセル") { dismiss() }
+                            .disabled(isSaving)
                     }
                 }
                 .sheet(isPresented: $isShowingPlayerPicker) {
@@ -175,8 +191,8 @@ struct AddGameSessionView: View {
                     playersListener = nil
                 }
 
-                Button("保存") {
-                    saveTapped()
+                Button(isSaving ? "保存中…" : "保存") {
+                    Task { await saveTapped() }
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
@@ -190,13 +206,9 @@ struct AddGameSessionView: View {
                 } message: {
                     Text(alertMessage)
                 }
-                .alert("上限に達しました", isPresented: $showLimitAlert) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text("対局結果は最大100件まで登録できます。")
-                }
             }
         }
+        .interactiveDismissDisabled(isSaving)
     }
 
     /// 選択中プレイヤーを削除する
@@ -214,38 +226,33 @@ struct AddGameSessionView: View {
         guard playersListener == nil else { return }
         let storage = FirestoreStorage()
         playersListener = storage.subscribePlayers(for: recordID) { list in
-            self.allPlayers = list
+            self.allPlayers = list.filter { !$0.isArchived }
         }
     }
 
     /// 保存処理を実行する
-    private func saveTapped() {
-        guard !hasReachedSessionLimit else {
-            showLimitAlert = true
-            return
-        }
-        guard !trimmedTitle.isEmpty else {
-            alertMessage = "タイトルを入力してください。"
-            showAlert = true
-            return
-        }
-        guard !selectedPlayerIDs.isEmpty else {
-            alertMessage = "プレイヤーを1人以上選択してください。"
-            showAlert = true
-            return
-        }
+    @MainActor
+    private func saveTapped() async {
+        guard canSave else { return }
+        isSaving = true
+        defer { isSaving = false }
 
-        vm.addGameResult(
-            date: date,
-            title: trimmedTitle,
-            rate: rate,
-            basePoints: basePoints,
-            settlementRule: rule,
-            recordID: recordID,
-            players: selectedPlayers
-        )
-
-        dismiss()
+        do {
+            try await vm.addGameResult(
+                date: date,
+                title: trimmedTitle,
+                rate: rate,
+                basePoints: basePoints,
+                settlementRule: rule,
+                recordID: recordID,
+                playerIDs: selectedPlayerIDs,
+                submissionID: submissionID
+            )
+            dismiss()
+        } catch {
+            alertMessage = "保存に失敗しました: \(error.localizedDescription)"
+            showAlert = true
+        }
     }
 }
 

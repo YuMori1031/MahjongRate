@@ -95,6 +95,9 @@ struct EditGameResultView: View {
     /// 保存可能かどうか
     private var canSave: Bool {
         if let rule, !rule.isValid || selectedPlayerIDs.count < rule.seats { return false }
+        guard rate.isFinite, (0...GameResult.maximumRate).contains(rate),
+              (0...GameResult.maximumBasePoints).contains(basePoints),
+              GameResult.validPlayerIDs(selectedPlayerIDs) else { return false }
         guard !isSaving else { return false }
         guard !trimmedTitle.isEmpty else { return false }
         guard !selectedPlayerIDs.isEmpty else { return false }
@@ -121,7 +124,7 @@ struct EditGameResultView: View {
 
                     Picker("レート", selection: $rate) {
                         ForEach(rateOptions, id: \.self) { r in
-                            Text("\(Int(r))ポイント").tag(r)
+                            Text("\(r.formatted())ポイント").tag(r)
                         }
                     }
 
@@ -134,6 +137,11 @@ struct EditGameResultView: View {
 
                 SettlementSection(draft: $draft, base: basePoints, players: selectedPlayerIDs.count)
                 Text("ルールの変更は、この対局結果の全戦に適用されます。").font(.caption)
+                if !rate.isFinite || !(0...GameResult.maximumRate).contains(rate) ||
+                    !(0...GameResult.maximumBasePoints).contains(basePoints) {
+                    Text("保存済みのレートまたは持ち点が不正です。選び直してください。")
+                        .font(.caption).foregroundStyle(.orange)
+                }
 
                 Section(header: Text("プレイヤー")) {
                     if selectedPlayerIDs.isEmpty {
@@ -163,7 +171,7 @@ struct EditGameResultView: View {
                         }
                     }
 
-                    if selectedPlayerIDs.count > 5 {
+                    if selectedPlayerIDs.count > 10 {
                         Text("プレイヤーは最大10人までです。余分なプレイヤーを削除してください。")
                             .font(.caption)
                             .foregroundColor(.red)
@@ -222,6 +230,7 @@ struct EditGameResultView: View {
             playersListener?.remove()
             playersListener = nil
         }
+        .interactiveDismissDisabled(isSaving)
         .alert("エラー", isPresented: $showAlert) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -248,28 +257,9 @@ struct EditGameResultView: View {
         defer { isSaving = false }
 
         do {
-            let db = Firestore.firestore()
-            let ruleData: Any = try rule.map { try Firestore.Encoder().encode($0) as Any } ?? FieldValue.delete()
-
-            try await db.collection("gameRecords")
-                .document(recordID)
-                .collection("gameResults")
-                .document(resultID)
-                .updateData([
-                    "title": trimmedTitle,
-                    "date": Timestamp(date: date),
-                    "rate": rate,
-                    "basePoints": basePoints,
-                    "settlementRule": ruleData,
-                    "playerIDs": selectedPlayerIDs,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
-
-            try await db.collection("gameRecords")
-                .document(recordID)
-                .updateData([
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
+            try await ScoreTransactionStore(recordID: recordID, resultID: resultID)
+                .updateResult(initial: initial, title: trimmedTitle, date: date, rate: rate,
+                              basePoints: basePoints, settlementRule: rule, playerIDs: selectedPlayerIDs)
 
             dismiss()
         } catch {

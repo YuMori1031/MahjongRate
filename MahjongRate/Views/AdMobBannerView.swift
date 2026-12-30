@@ -33,18 +33,20 @@ struct AdMobBannerView: UIViewRepresentable {
     /// バナーViewを更新する
     func updateUIView(_ bannerView: BannerView, context: Context) {
 
-        guard admobController.canShowAds else { return }
+        guard admobController.canLoadBanner, model.adUnitID != nil else { return }
 
         bannerView.adSize = AdSizeBanner
 
-        if bannerView.responseInfo == nil {
+        bannerView.rootViewController = context.coordinator.rootViewController
+
+        if !context.coordinator.didRequestAd {
+            context.coordinator.didRequestAd = true
             let request = model.createAdRequest(
                 allowPersonalizedAds: admobController.allowPersonalizedAds
             )
             bannerView.load(request)
         }
 
-        bannerView.rootViewController = context.coordinator.rootViewController
     }
 
     /// サイズを提案する
@@ -62,6 +64,8 @@ struct AdMobBannerView: UIViewRepresentable {
     /// バナーのデリゲートを中継するCoordinator
     final class Coordinator: NSObject, BannerViewDelegate {
 
+        var didRequestAd = false
+
         /// ルートViewController
         var rootViewController: UIViewController? {
             UIApplication.shared.connectedScenes
@@ -76,7 +80,6 @@ struct AdMobBannerView: UIViewRepresentable {
 
 #Preview {
     let admobController = AdmobController()
-    admobController.canShowAds = true
 
     return NavigationStack {
         Color.clear

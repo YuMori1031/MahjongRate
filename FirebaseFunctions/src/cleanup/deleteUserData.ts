@@ -1,209 +1,170 @@
 import {getAuth} from "firebase-admin/auth";
-import {
-  FieldValue,
-  getFirestore,
-  type DocumentData,
-  type UpdateData,
-} from "firebase-admin/firestore";
+import {FieldValue, getFirestore, type Transaction, type DocumentSnapshot}
+  from "firebase-admin/firestore";
+import {getStorage} from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
-import {deleteByGsUrl} from "../utils/storageDelete";
-import {deleteCollectionByPath} from "../utils/firestoreDelete";
+import {HttpsError} from "firebase-functions/v2/https";
+import {documentID, leaveRecord} from "./recordMembership";
+import {
+  requireAccountDomain, requireRecordRoster,
+} from "./reviewBoundary";
+import {preflightResultAuthorship, checkAuthorshipDomain, scrubResultAuthorship}
+  from "./resultAuthorship";
+import {retireSubscription} from "../subscriptions/replayRetention";
+import {activeImageLease} from "./profileImageLease";
 
 /**
- * 退会（アカウント削除）時に「関連データも削除」する本体。
- *
- * 方針:
- * - 参加者が他にいる record は残す
- *   - 自分が作成者なら createdBy を引き継ぐ
- *   - 自分が作成者でなくても memberIDs から自分を抜く
- * - 参加者が自分だけの record は「全部削除」
- * - members/{uid} は削除
- * - プロフィール画像は members.iconPath / iconURL を見て Storage を削除
- * - 最後に Auth ユーザー自体を削除
- *
- * @param {string} uid Firebase Authentication の UID
- * @return {Promise<void>} 完了したら resolve
+ * 本人の決まった画像パスだけを削除する。文書内の URL、パス、
+ * バケット名は一切信用しない。
+ * @param {string} uid 退会者UID
  */
-export async function deleteUserDataAndAuth(uid: string): Promise<void> {
-  const db = getFirestore();
-  const auth = getAuth();
-
-  // 1) members/{uid} を読み、プロフィール画像を消せるなら消す
-  try {
-    const mref = db.collection("members").doc(uid);
-    const msnap = await mref.get();
-
-    if (msnap.exists) {
-      const data = msnap.data() as {
-        iconPath?: string;
-        iconURL?: string;
-      };
-
-      // 優先: iconPath（削除用）
-      // 例: "gs://<bucket>/profileImages/xxx.jpg" または "profileImages/xxx.jpg"
-      // ※ iconPath を「profileImages/xxx.jpg」の形式で保存する運用でもOK
-      if (data.iconPath) {
-        await deleteProfileImageByPathOrGsUrl(data.iconPath);
-      } else if (data.iconURL) {
-        // 互換: 以前の iconURL が gs:// の場合だけ削除できる
-        if (data.iconURL.startsWith("gs://")) {
-          await deleteByGsUrl(data.iconURL);
-        } else {
-          // downloadURL(https://...) からの削除はパースが必要で事故りやすいので
-          // ここでは削除しない（iconPath 運用へ寄せる）
-          logger.info("iconURL is not gs:// (skip delete)", {
-            uid,
-          });
-        }
-      }
-    }
-  } catch (e) {
-    // 画像削除に失敗しても退会自体は続行したい
-    logger.warn("Failed to delete profile image (continue)", {
-      uid,
-      error: String(e),
-    });
+export async function deleteOwnedProfileImages(uid: string): Promise<void> {
+  const bucket = getStorage().bucket();
+  for (const suffix of ["jpg", "jpeg", "png"]) {
+    await bucket.file("profileImages/" + documentID(uid) + "." + suffix)
+      .delete({ignoreNotFound: true});
   }
-
-  // 2) gameRecords のうち「memberIDs に uid を含む」ものを探して処理
-  const recordsSnap = await db
-    .collection("gameRecords")
-    .where("memberIDs", "array-contains", uid)
-    .get();
-
-  for (const doc of recordsSnap.docs) {
-    const recordID = doc.id;
-    const data = doc.data() as {
-      createdBy?: string;
-      memberIDs?: string[];
-    };
-
-    const memberIDs = data.memberIDs ?? [];
-    const remaining = memberIDs.filter((x) => x !== uid);
-
-    // 2-A) 他参加者がいない → record ツリーを丸ごと削除
-    if (remaining.length === 0) {
-      logger.info("Deleting entire record tree", {recordID, uid});
-
-      // players サブコレクション削除
-      await deleteCollectionByPath(db, `gameRecords/${recordID}/players`);
-
-      // gameResults 以下を全部削除（rounds / scores も）
-      const resultsSnap = await db
-        .collection(`gameRecords/${recordID}/gameResults`)
-        .get();
-
-      for (const resDoc of resultsSnap.docs) {
-        const resultID = resDoc.id;
-
-        // rounds を取得
-        const roundsSnap = await db
-          .collection(
-            `gameRecords/${recordID}/gameResults/${resultID}/gameRounds`,
-          )
-          .get();
-
-        // rounds ごとに scores を消す → round を消す
-        for (const rdoc of roundsSnap.docs) {
-          const roundID = rdoc.id;
-
-          await deleteCollectionByPath(
-            db,
-            `gameRecords/${recordID}/gameResults/${resultID}` +
-              `/gameRounds/${roundID}/scores`,
-          );
-
-          await rdoc.ref.delete();
-        }
-
-        // gameResults 自体を削除
-        await resDoc.ref.delete();
-      }
-
-      // 親 gameRecords/{recordID} を削除
-      await doc.ref.delete();
-      continue;
-    }
-
-    // 2-B) 他参加者がいる → memberIDs から uid を抜いて record は残す
-    //      自分が作成者なら createdBy を引き継ぐ
-    logger.info(
-      "Updating record (remove member / transfer owner if needed)",
-      {recordID, uid},
-    );
-
-    await db.runTransaction(async (tx) => {
-      const ref = doc.ref;
-      const latest = await tx.get(ref);
-      if (!latest.exists) return;
-
-      const latestData = latest.data() as {
-        createdBy?: string;
-        memberIDs?: string[];
-      };
-
-      const latestMembers = latestData.memberIDs ?? [];
-      const latestRemaining = latestMembers.filter((x) => x !== uid);
-
-      // 念のため：他参加者がいないなら transaction 内でも削除
-      if (latestRemaining.length === 0) {
-        tx.delete(ref);
-        return;
-      }
-
-      // 注意:
-      // FieldValue.arrayRemove([uid]) は「配列を要素として削除」になり、
-      // Firestore 側で「ネスト配列は不可」エラーになるので uid を直接渡す
-      const update: UpdateData<DocumentData> = {
-        memberIDs: FieldValue.arrayRemove(uid),
-        updatedAt: FieldValue.serverTimestamp(),
-      };
-
-      if (latestData.createdBy === uid) {
-        update.createdBy = latestRemaining[0];
-      }
-
-      tx.update(ref, update);
-    });
-  }
-
-  // 3) members/{uid} を削除（失敗しても続行）
-  try {
-    await db.collection("members").doc(uid).delete();
-  } catch (e) {
-    logger.warn("Failed to delete members doc (continue)", {
-      uid,
-      error: String(e),
-    });
-  }
-
-  // 4) Auth ユーザー削除（ここで失敗したら「退会失敗」扱い）
-  await auth.deleteUser(uid);
-
-  logger.info("Account deleted completely", {uid});
 }
 
 /**
- * iconPath が
- * - "gs://bucket/path/to/file"
- * - "path/to/file"
- * のどちらでも来ても削除できるようにする。
- *
- * @param {string} iconPathOrGsUrl iconPath もしくは gs:// URL
- * @return {Promise<void>} 完了したら resolve
+ * アカウント削除を再試行可能な状態遷移として実行する。
+ * 先にサーバー専用ロックを確定し、参加・承認・変更を止める。
+ * @param {string} uid 退会者UID
+ * @param {boolean} qa Review domain
  */
-async function deleteProfileImageByPathOrGsUrl(
-  iconPathOrGsUrl: string,
+export async function deleteUserDataAndAuth(
+  uid: string, qa: boolean,
 ): Promise<void> {
-  // gs:// のときは既存ヘルパーで削除
-  if (iconPathOrGsUrl.startsWith("gs://")) {
-    await deleteByGsUrl(iconPathOrGsUrl);
-    return;
+  const db = getFirestore();
+  const auth = getAuth();
+  documentID(uid);
+  const lock = db.collection("accountDeletionLocks").doc(uid);
+  const imageLease = db.collection("profileImageUploadLocks").doc(uid);
+  const pendingQuery = db.collectionGroup("pendingMembers")
+    .where("memberID", "==", uid);
+
+  await pendingQuery.limit(1).get();
+  await preflightResultAuthorship(db, uid);
+
+  // 先に全対象を読み、異なるドメインへの参照が一つでもあれば
+  // ロックも含めた一切の変更を行わない。既存本番データは変更しない。
+  await db.runTransaction(async (tx) => {
+    await requireAccountDomain(tx, uid, qa);
+    const current = await tx.get(lock);
+    const lease = await tx.get(imageLease);
+    if (activeImageLease(lease)) {
+      throw new HttpsError("failed-precondition", "画像処理中です。再度お試しください。");
+    }
+    if (current.exists &&
+        (qa ? current.get("reviewQA") !== true :
+          current.get("reviewQA") === true)) {
+      throw new HttpsError("permission-denied", "操作できません。");
+    }
+    const records = await tx.get(db.collection("gameRecords")
+      .where("memberIDs", "array-contains", uid));
+    const pending = await tx.get(pendingQuery);
+    for (const record of records.docs) {
+      await requireRecordRoster(tx, record, qa);
+    }
+    for (const request of pending.docs) {
+      await checkPendingDomain(tx, request, uid, qa);
+    }
+    await checkAuthorshipDomain(db, tx, uid, qa);
+    if (!current.exists) {
+      tx.create(lock, {completed: false, ...(qa ? {reviewQA: true} : {})});
+    }
+    if (lease.exists) tx.delete(imageLease);
+  });
+
+  // ロック後には新規QA参加・承認ができない。古いクライアントの
+  // 競合も考慮し、個別の書き込み直前に境界を再検証する。
+  const records = await db.collection("gameRecords")
+    .where("memberIDs", "array-contains", uid).get();
+  for (const record of records.docs) {
+    await leaveRecord(uid, record.id, qa);
   }
 
-  // それ以外は「デフォルトバケットのオブジェクトパス」として扱う
-  // （例: "profileImages/xxx.jpg"）
-  const {getStorage} = await import("firebase-admin/storage");
-  const bucket = getStorage().bucket();
-  await bucket.file(iconPathOrGsUrl).delete({ignoreNotFound: true});
+  const pending = await pendingQuery.get();
+  for (const request of pending.docs) {
+    const parts = request.ref.path.split("/");
+    if (parts.length !== 4 || parts[0] !== "gameRecords" ||
+        parts[2] !== "pendingMembers") continue;
+    await db.runTransaction(async (tx) => {
+      await requireAccountDomain(tx, uid, qa);
+      const latest = await tx.get(request.ref);
+      if (latest.exists) await checkPendingDomain(tx, latest, uid, qa);
+      if (latest.exists && latest.id === uid &&
+          latest.get("memberID") === uid) {
+        tx.delete(request.ref);
+      }
+    });
+  }
+
+  await scrubResultAuthorship(db, uid, qa);
+
+  // 画像・プロフィールの削除が失敗したらロックと Auth を残し、
+  // 再試行を可能にする。データが残ったまま Auth を消さない。
+  await deleteOwnedProfileImages(uid);
+  // Retire the matching grant and remove raw purchase ownership mappings.
+  // Minimal domain-scoped replay tombstones contain no UID or raw IDs.
+  await db.runTransaction(async (tx) => {
+    await requireAccountDomain(tx, uid, qa);
+    const current = await tx.get(lock);
+    if (!current.exists || (qa ? current.get("reviewQA") !== true :
+      current.get("reviewQA") === true)) {
+      throw new HttpsError("permission-denied", "操作できません。");
+    }
+    await retireSubscription(tx, uid, qa ? "review" : "ordinary", Date.now());
+    tx.delete(db.collection("members").doc(uid));
+  });
+  try {
+    await auth.deleteUser(uid);
+  } catch (error) {
+    if ((error as {code?: string}).code !== "auth/user-not-found") throw error;
+  }
+  // Stamp only when an existing in-progress lock is first completed.
+  // Never reset the clock on retry or backfill a legacy completed lock.
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(lock);
+    if (!current.exists || (qa ? current.get("reviewQA") !== true :
+      current.get("reviewQA") === true)) {
+      throw new HttpsError("failed-precondition", "削除状態が不正です。");
+    }
+    if (current.get("completed") === true) return;
+    if (current.get("completed") !== false) {
+      throw new HttpsError("failed-precondition", "削除状態が不正です。");
+    }
+    tx.update(lock, {completed: true, completedAt: FieldValue.serverTimestamp(),
+      retirementVersion: 1});
+  });
+  logger.info("Account deleted completely");
+}
+
+/**
+ * Only pendingMembers in the canonical path are cleanup candidates. A
+ * mismatched legacy request is retained, but if its ID or memberID crosses
+ * the QA boundary abort. Orphan requests are classified by immutable marker.
+ * @param {Transaction} tx Transaction
+ * @param {DocumentSnapshot} request Pending request
+ * @param {string} uid Account UID
+ * @param {boolean} qa Expected domain
+ */
+async function checkPendingDomain(
+  tx: Transaction, request: DocumentSnapshot, uid: string, qa: boolean,
+): Promise<void> {
+  const parts = request.ref.path.split("/");
+  if (parts.length !== 4 || parts[0] !== "gameRecords" ||
+      parts[2] !== "pendingMembers") return;
+  const db = getFirestore();
+  await requireAccountDomain(tx, request.id, qa);
+  await requireAccountDomain(tx, uid, qa);
+  const parent = await tx.get(db.doc(`gameRecords/${parts[1]}`));
+  if (parent.exists) {
+    await requireRecordRoster(tx, parent, qa);
+  } else {
+    const marker = await tx.get(db.doc(`reviewQARecords/${parts[1]}`));
+    if (marker.exists !== qa) {
+      throw new HttpsError("permission-denied", "操作できません。");
+    }
+  }
 }

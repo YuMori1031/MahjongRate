@@ -30,6 +30,20 @@ final class ProfileViewModel: ObservableObject {
     @Published var isProfileImageLoading: Bool = false
     /// 画像削除の予約フラグ
     @Published var isImageMarkedForDeletion: Bool = false
+    // 遅い分析結果で、新しい選択や削除予約を上書きしない。
+    private var imageSelectionRevision = UUID()
+    @Published private(set) var profileAvatar: PresetAvatar?
+    @Published private(set) var pendingAvatar: PresetAvatar?
+    @Published private(set) var hasPendingAvatarChange = false
+    @Published private(set) var isSelectingImage = false
+    @Published private(set) var photoUploadAvailable = false
+
+    func refreshPhotoAvailability() { photoUploadAvailable = ProfileImageSafety.isAnalysisAvailable }
+
+    var displayedAvatar: PresetAvatar? {
+        if selectedImage != nil || isImageMarkedForDeletion { return nil }
+        return hasPendingAvatarChange ? pendingAvatar : profileAvatar
+    }
 
     /// 画像選択方法のシート表示フラグ
     @Published var showingSourceSheet: Bool = false
@@ -62,13 +76,14 @@ final class ProfileViewModel: ObservableObject {
 
         let nameChanged = !trimmed.isEmpty && trimmed != auth.displayName
 
-        let imageChanged = (selectedImage != nil) || isImageMarkedForDeletion
+        let imageChanged = selectedImage != nil || isImageMarkedForDeletion || hasPendingAvatarChange
 
-        return (nameChanged || imageChanged) && !isSaving
+        return (nameChanged || imageChanged) && !isSaving && !isSelectingImage && !isProfileImageLoading
     }
 
     /// 画面表示時の初期化を行う
     func onAppear() {
+        refreshPhotoAvailability()
         newDisplayName = auth.displayName
 
         Task {
@@ -76,158 +91,190 @@ final class ProfileViewModel: ObservableObject {
         }
     }
 
-    /// PhotosPickerの選択変更を処理する
-    func handleSelectedItemChange(_ newItem: PhotosPickerItem?) {
-        guard let item = newItem else { return }
+    /// 写真選択/固定アバター/削除は相互排他。新たな選択に以前の画像を流用しない。
+    private func beginImageSelection() -> UUID {
+        imageSelectionRevision = UUID()
+        selectedImage = nil
+        pendingAvatar = nil
+        hasPendingAvatarChange = false
+        isImageMarkedForDeletion = false
+        isSelectingImage = true
+        return imageSelectionRevision
+    }
 
+    func handleSelectedItemChange(_ newItem: PhotosPickerItem?) {
+        guard !isSaving, let item = newItem else { return }
+        let revision = beginImageSelection()
         Task {
+            defer { if imageSelectionRevision == revision { isSelectingImage = false } }
             do {
-                guard
-                    let data = try await item.loadTransferable(type: Data.self),
-                    let uiImg = UIImage(data: data)
-                else {
-                    showError("画像の読み込みに失敗しました。")
+                guard let data = try await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+                    if imageSelectionRevision == revision { showError("画像の読み込みに失敗しました。") }
                     return
                 }
-                selectedImage = uiImg
+                let permitted = await ProfileImageSafety.mayUpload(image)
+                guard !Task.isCancelled, !isSaving, imageSelectionRevision == revision, selectedItem == item else { return }
+                guard permitted else { showPhotoRejected(); return }
+                selectedImage = image
             } catch {
-                showError("画像の読み込みに失敗しました。")
+                if imageSelectionRevision == revision { showError("画像の読み込みに失敗しました。") }
             }
         }
     }
 
-    /// ファイル選択の結果を処理する
     func handleFileImportResult(_ result: Result<[URL], Error>) {
+        guard !isSaving else { return }
         do {
             guard let url = try result.get().first else { return }
-
-            let accessGranted = url.startAccessingSecurityScopedResource()
-            defer {
-                if accessGranted {
-                    url.stopAccessingSecurityScopedResource()
-                }
+            let revision = beginImageSelection()
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            guard let image = UIImage(data: try Data(contentsOf: url)) else {
+                isSelectingImage = false; showError("画像ファイルではありません。"); return
             }
-
-            let data = try Data(contentsOf: url)
-
-            guard let uiImg = UIImage(data: data) else {
-                showError("画像ファイルではありません。PNG または JPEG を選択してください。")
-                return
+            Task {
+                defer { if imageSelectionRevision == revision { isSelectingImage = false } }
+                let permitted = await ProfileImageSafety.mayUpload(image)
+                guard !Task.isCancelled, !isSaving, imageSelectionRevision == revision else { return }
+                guard permitted else { showPhotoRejected(); return }
+                selectedImage = image
             }
-
-            selectedImage = uiImg
-
         } catch {
-            if (error as? CocoaError)?.code != .userCancelled {
-                showError("ファイルの読み込みに失敗しました。")
-            }
+            isSelectingImage = false
+            if (error as? CocoaError)?.code != .userCancelled { showError("ファイルの読み込みに失敗しました。") }
         }
     }
 
-    /// 写真ライブラリを開く
     func chooseFromPhotos() {
+        guard !isSaving else { return }
+        refreshPhotoAvailability()
+        guard photoUploadAvailable else { showPhotoRejected(); return }
         showingSourceSheet = false
         showingPhotosPicker = true
     }
 
-    /// ファイル選択を開く
     func chooseFromFiles() {
+        guard !isSaving else { return }
+        refreshPhotoAvailability()
+        guard photoUploadAvailable else { showPhotoRejected(); return }
         showingSourceSheet = false
         showingFileImporter = true
     }
 
-    /// 画像削除を予約する
-    func markImageForDeletion() {
+    func selectAvatar(_ avatar: PresetAvatar?) {
+        guard !isSaving else { return }
+        imageSelectionRevision = UUID()
         selectedImage = nil
-        profileImage = nil
+        isSelectingImage = false
+        isImageMarkedForDeletion = false
+        pendingAvatar = avatar
+        hasPendingAvatarChange = true
+        showingSourceSheet = false
+    }
+
+    func markImageForDeletion() {
+        guard !isSaving else { return }
+        imageSelectionRevision = UUID()
+        selectedImage = nil
+        isSelectingImage = false
+        pendingAvatar = nil
+        hasPendingAvatarChange = false
         isImageMarkedForDeletion = true
         showingSourceSheet = false
     }
 
+    private func showPhotoRejected() {
+        showError("写真の安全性を確認できませんでした。固定アバターを選択してください。")
+    }
+
     /// 既存のプロフィール画像を読み込む
     private func loadProfileImageIfNeeded() async {
-        guard profileImage == nil,
-              selectedImage == nil,
-              !isImageMarkedForDeletion,
-              let url = auth.user?.photoURL
-        else { return }
-
+        guard selectedImage == nil, !isImageMarkedForDeletion,
+              !hasPendingAvatarChange, !isProfileImageLoading,
+              let current = Auth.auth().currentUser else { return }
+        let revision = imageSelectionRevision
         isProfileImageLoading = true
         defer { isProfileImageLoading = false }
-
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            if let image = UIImage(data: data) {
-                profileImage = image
-            }
+            let store = FirestoreStorage()
+            let avatar = try await store.fetchOwnAvatar()
+            guard !Task.isCancelled, Auth.auth().currentUser === current,
+                  imageSelectionRevision == revision else { return }
+            profileAvatar = avatar
+            if avatar != nil { profileImage = nil; return }
+            guard let data = try await store.fetchOwnProfileImage(),
+                  let image = UIImage(data: data), await ProfileImageSafety.mayDisplay(image),
+                  !Task.isCancelled, Auth.auth().currentUser === current,
+                  imageSelectionRevision == revision else { return }
+            profileImage = image
         } catch {
-            print("Failed to load profile image: \(error)")
+            let failure = error as NSError
+            print("プロフィール画像取得失敗", failure.domain, failure.code)
         }
     }
 
     /// 表示名と画像の保存を行う
     func saveAll() {
+        guard canSave, let current = Auth.auth().currentUser else { return }
+        isSaving = true
+        let revision = imageSelectionRevision
+        let image = selectedImage
+        let avatar = pendingAvatar
+        let changesAvatar = hasPendingAvatarChange
+        let deletesImage = isImageMarkedForDeletion
+        let trimmed = newDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            isSaving = true
             defer { isSaving = false }
-
-            let trimmed = newDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty && trimmed != auth.displayName {
-                do {
-                    try await auth.updateDisplayName(to: trimmed)
-                } catch {
-                    showError(AuthErrorMapper.message(for: error))
-                    return
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && Auth.auth().currentUser === current && imageSelectionRevision == revision
+            }
+            if !trimmed.isEmpty && trimmed != auth.displayName && !ContentSafety.accepts(trimmed) {
+                showError(ContentSafety.RejectedText().localizedDescription); return
+            }
+            if let image {
+                guard await ProfileImageSafety.mayUpload(image), isCurrent() else {
+                    if isCurrent() { showPhotoRejected() }; return
                 }
             }
+            do {
+                guard isCurrent() else { return }
+                if !trimmed.isEmpty && trimmed != auth.displayName { try await auth.updateDisplayName(to: trimmed) }
+                guard isCurrent() else { return }
 
-            if let img = selectedImage {
-                guard var data = img.jpegData(compressionQuality: 0.8) else {
-                    showError("画像データの変換に失敗しました。")
-                    return
-                }
-
-                let maxBytes = 5 * 1024 * 1024
-                if data.count > maxBytes {
-                    var compression: CGFloat = 0.7
-                    while data.count > maxBytes && compression > 0.1 {
-                        if let compressed = img.jpegData(compressionQuality: compression) {
-                            data = compressed
-                        }
-                        compression -= 0.1
+                if let image {
+                    guard await ProfileImageSafety.mayUpload(image), isCurrent() else {
+                        if isCurrent() { showPhotoRejected() }; return
                     }
-                }
-
-                guard data.count <= maxBytes else {
-                    showError("画像サイズが5MBを超えています。")
-                    return
-                }
-
-                do {
-                    try await auth.updateProfileImageData(data)
-
-                    if let savedImage = UIImage(data: data) {
-                        profileImage = savedImage
+                    guard let bytes = ([0.8, 0.65, 0.5, 0.35, 0.2] as [CGFloat]).lazy
+                        .compactMap({ image.jpegData(compressionQuality: $0) })
+                        .first(where: { $0.count <= ProfileImagePath.maximumBytes }) else {
+                        showError("画像サイズが5MBを超えています。"); return
                     }
-
+                    try await auth.updateProfileImageData(bytes)
+                    guard isCurrent() else { return }
+                    profileImage = image
+                    profileAvatar = nil
                     selectedImage = nil
-
+                    hasPendingAvatarChange = false
+                    pendingAvatar = nil
                     isImageMarkedForDeletion = false
-
-                } catch {
-                    showError(AuthErrorMapper.message(for: error))
-                    return
-                }
-
-            } else if isImageMarkedForDeletion {
-                do {
-                    try await auth.deleteProfileImage()
+                } else if changesAvatar {
+                    try await auth.updatePresetAvatar(avatar)
+                    guard isCurrent() else { return }
+                    profileAvatar = avatar
                     profileImage = nil
+                    pendingAvatar = nil
+                    hasPendingAvatarChange = false
+                    if avatar == nil { await loadProfileImageIfNeeded() }
+                } else if deletesImage {
+                    try await auth.deleteProfileImage()
+                    guard isCurrent() else { return }
+                    profileImage = nil
+                    profileAvatar = nil
                     isImageMarkedForDeletion = false
-                } catch {
-                    showError(AuthErrorMapper.message(for: error))
-                    return
                 }
+            } catch {
+                if isCurrent() { showError(AuthErrorMapper.message(for: error)) }
             }
         }
     }

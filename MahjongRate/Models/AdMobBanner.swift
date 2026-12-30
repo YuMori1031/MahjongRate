@@ -11,9 +11,7 @@ import AppTrackingTransparency
 /// AdMobバナー広告の設定とリクエスト生成を担うモデル
 final class AdMobBanner {
     /// 利用する広告ユニットID
-    let adUnitID: String = {
-        Bundle.main.object(forInfoDictionaryKey: "GADBannerIdentifier") as? String ?? "ca-app-pub-3940256099942544/2934735716"
-    }()
+    let adUnitID: String? = AdConfiguration.current?.bannerID
 
     /// 広告リクエストを生成する
     func createAdRequest(allowPersonalizedAds: Bool) -> Request {

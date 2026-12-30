@@ -13,7 +13,6 @@ import FirebaseAuth
 import FirebaseCore
 import FirebaseFirestore
 import FirebaseFunctions
-import FirebaseStorage
 
 /// 認証状態とアカウント操作を管理するViewModel
 @MainActor
@@ -116,6 +115,7 @@ final class AuthViewModel: ObservableObject {
 
     /// 新規登録と認証メール送信を行う
     func signUp(email: String, password: String, username: String) async throws {
+        try ContentSafety.require(username)
         stopListening()
         defer { start() }
 
@@ -188,17 +188,30 @@ final class AuthViewModel: ObservableObject {
 
     /// アカウントを削除する
     func deleteAccount(password: String) async throws {
+        guard let deletedUser = Auth.auth().currentUser else { throw CancellationError() }
+        let deletedUID = deletedUser.uid
         try await reauthenticate(password: password)
+        guard Auth.auth().currentUser === deletedUser else { throw CancellationError() }
+        // callable が再認証時刻を検証できるよう ID トークンを更新する。
+        _ = try await deletedUser.getIDToken(forcingRefresh: true)
+        guard Auth.auth().currentUser === deletedUser else { throw CancellationError() }
 
         let functions = Functions.functions(region: "asia-northeast2")
         let callable = functions.httpsCallable("deleteMyAccount")
+        let response = try await callable.call(["confirm": "DELETE"])
+        guard let payload = response.data as? [String: Any], payload["ok"] as? Bool == true else {
+            throw AuthProfilePhotoREST.Failure()
+        }
+        // 削除成功が確認できた本人の端末内ブロック情報のみを除去する。
+        let defaults = UserDefaults.standard
+        let blockData = defaults.data(forKey: LocalMemberBlockList.storageKey) ?? Data()
+        defaults.set(LocalMemberBlockList.clear(owner: deletedUID, in: blockData),
+                     forKey: LocalMemberBlockList.storageKey)
 
-        _ = try await callable.call(["confirm": "DELETE"])
-
+        // 遅い応答で新しくログインした別のユーザーをログアウトしない。
+        guard Auth.auth().currentUser == nil || Auth.auth().currentUser === deletedUser else { return }
         StorageViewModel.shared.reset()
-
         try? Auth.auth().signOut()
-
         self.user = nil
     }
 
@@ -263,6 +276,7 @@ final class AuthViewModel: ObservableObject {
 
     /// 表示名を更新する
     func updateDisplayName(to newName: String) async throws {
+        try ContentSafety.require(newName)
         guard let current = Auth.auth().currentUser else {
             throw NSError(
                 domain: "AuthViewModel",
@@ -291,40 +305,34 @@ final class AuthViewModel: ObservableObject {
     /// プロフィール画像をデータで更新する
     func updateProfileImageData(_ data: Data) async throws {
         guard let current = Auth.auth().currentUser else {
-            throw NSError(
-                domain: "AuthViewModel",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "ユーザーが取得できませんでした。再ログインしてください。"]
-            )
+            throw AuthProfilePhotoREST.Failure()
         }
-
-        let objectPath = "profileImages/\(current.uid).jpg"
-
-        let ref = Storage.storage().reference().child(objectPath)
-
-        _ = try await ref.putDataAsync(data, metadata: nil)
-
-        let url = try await ref.downloadURL()
-
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let req = current.createProfileChangeRequest()
-            req.photoURL = url
-            req.commitChanges { err in
-                if let e = err { cont.resume(throwing: e) }
-                else { cont.resume(returning: ()) }
-            }
+        let jpeg = try ProfileImageEncoding.thumbnailJPEG(from: data)
+        guard let image = UIImage(data: jpeg), await ProfileImageSafety.mayUpload(image) else {
+            throw ProfileImageEncoding.Failure.invalid
         }
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current else { throw CancellationError() }
 
-        self.user = Auth.auth().currentUser
-
-        do {
-            try await FirestoreStorage().updateMyMemberIcon(
-                iconURL: url.absoluteString,
-                iconPath: objectPath
-            )
-        } catch {
-            print("❌ updateMyMemberIcon error:", error)
+        // Server UID determines the sole JPEG object. No client Storage upload,
+        // bearer URL issuance, or fallback to the old upload path.
+        let response = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("getGameRecordMemberProfiles")
+            .call(["operation": "updateOwnImage", "imageBase64": jpeg.base64EncodedString()])
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current,
+              let payload = response.data as? [String: Any],
+              payload["ok"] as? Bool == true,
+              payload["iconPath"] as? String == "profileImages/\(current.uid).jpg" else {
+            throw AuthProfilePhotoREST.Failure()
         }
+        // Server clears legacy Auth photoURL; refresh and verify the same session.
+        try await reloadUser(current)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current, current.photoURL == nil else {
+            throw AuthProfilePhotoREST.Failure()
+        }
+        self.user = current
     }
 
     /// プロフィール画像を更新する
@@ -342,48 +350,40 @@ final class AuthViewModel: ObservableObject {
         try await updateProfileImageData(data)
     }
 
+    /// 固定アバターは画像データを送信せず、サーバーの固定IDだけを保存/解除する。
+    func updatePresetAvatar(_ avatar: PresetAvatar?) async throws {
+        guard let current = Auth.auth().currentUser else { throw CancellationError() }
+        var args: [String: Any] = ["operation": avatar == nil ? "clearOwnAvatar" : "setOwnAvatar"]
+        if let avatar { args["avatarID"] = avatar.rawValue }
+        let response = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("getGameRecordMemberProfiles").call(args)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current,
+              let payload = response.data as? [String: Any], payload["ok"] as? Bool == true,
+              avatar == nil || payload["avatarID"] as? String == avatar?.rawValue else {
+            throw AuthProfilePhotoREST.Failure()
+        }
+    }
+
     /// プロフィール画像を削除する
     func deleteProfileImage() async throws {
-        guard let current = Auth.auth().currentUser else {
-            throw NSError(
-                domain: "AuthViewModel",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "ユーザーが取得できませんでした。再ログインしてください。"]
-            )
+        guard let current = Auth.auth().currentUser else { throw AuthProfilePhotoREST.Failure() }
+        // 本人UID固定の3拡張子とプロフィール情報をサーバー側のleaseで削除。
+        // 途中失敗時も匿名URLやStorage直接削除へフォールバックしない。
+        let response = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("getGameRecordMemberProfiles")
+            .call(["operation": "deleteOwnImage"])
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current,
+              let payload = response.data as? [String: Any], payload["ok"] as? Bool == true else {
+            throw AuthProfilePhotoREST.Failure()
         }
-
-        let ref = Storage.storage()
-            .reference()
-            .child("profileImages/\(current.uid).jpg")
-
-        do {
-            try await ref.delete()
-        } catch {
-            let nsErr = error as NSError
-            if nsErr.domain == StorageErrorDomain,
-               let code = StorageErrorCode(rawValue: nsErr.code),
-               code == .objectNotFound {
-            } else {
-                throw error
-            }
+        try await reloadUser(current)
+        try Task.checkCancellation()
+        guard Auth.auth().currentUser === current, current.photoURL == nil else {
+            throw AuthProfilePhotoREST.Failure()
         }
-
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let req = current.createProfileChangeRequest()
-            req.photoURL = nil
-            req.commitChanges { err in
-                if let e = err { cont.resume(throwing: e) }
-                else { cont.resume(returning: ()) }
-            }
-        }
-
-        self.user = Auth.auth().currentUser
-
-        do {
-            try await FirestoreStorage().updateMyMemberIcon(iconURL: nil, iconPath: nil)
-        } catch {
-            print("❌ updateMyMemberIcon(nil,nil) error:", error)
-        }
+        self.user = current
     }
 
     /// ログイン後の初期化処理を実行する
@@ -398,9 +398,6 @@ final class AuthViewModel: ObservableObject {
                 try await self.ensureMemberWithRetry()
 
                 guard !Task.isCancelled, Auth.auth().currentUser === user else { return }
-                if StorageViewModel.shared.members.isEmpty {
-                    StorageViewModel.shared.startMembers()
-                }
             } catch {
                 print("❌ runPostLoginSetup error:", error)
             }

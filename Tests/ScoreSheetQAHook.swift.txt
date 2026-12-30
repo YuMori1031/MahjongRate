@@ -1,0 +1,40 @@
+            .task {
+                // Isolated test only: execute same save implementation even
+                // if UI disables the button, to verify the defensive guard.
+                guard ProcessInfo.processInfo.arguments.contains("-ScoreSheetQA"),
+                      recordID == "score-guard-record" else { return }
+                seedInitialScores()
+                await loadExistingScoresIfNeeded()
+                while isLoadingExistingScores { try? await Task.sleep(for: .milliseconds(100)) }
+                ScoreQAProbe.beforeEnabled = canSave
+                ScoreQAProbe.beforePoints = scores.map(\.points)
+                if ScoreQAProbe.mode == 0 {
+                    await save()
+                    ScoreQAProbe.firstDone = true
+                    while !ScoreQAProbe.retryRequested { if Task.isCancelled {return}; try? await Task.sleep(for:.milliseconds(100)) }
+                    showAlert = false
+                    try? await Task.sleep(for:.seconds(1))
+                    await loadExistingScoresIfNeeded()
+                    ScoreQAProbe.retryEnabled = canSave
+                    ScoreQAProbe.retryPoints = scores.map(\.points)
+                    if canSave {
+                        let values = [375,275,200,150]
+                        for i in scores.indices { scores[i].points = values[i] }
+                        await save()
+                    }
+                    ScoreQAProbe.done = true
+                } else if ScoreQAProbe.mode == 1 {
+                    await save()
+                    try? await Task.sleep(for:.seconds(1))
+                    showAlert = false
+                    try? await Task.sleep(for:.seconds(1))
+                    ScoreQAProbe.done = true
+                } else {
+                    if canSave {
+                        let values = [300,300,200,200]
+                        for i in scores.indices {scores[i].points=values[i]}
+                        await save()
+                    }
+                    ScoreQAProbe.done = true
+                }
+            }

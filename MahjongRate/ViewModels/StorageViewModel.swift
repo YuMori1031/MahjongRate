@@ -9,6 +9,7 @@ import Foundation
 import Combine
 import FirebaseAuth
 import FirebaseFirestore
+import FirebaseFunctions
 
 /// Firestoreのデータ購読と操作をまとめるViewModel
 @MainActor
@@ -20,7 +21,9 @@ final class StorageViewModel: ObservableObject {
     private let service = FirestoreStorage()
     private var listeners: [ListenerRegistration] = []
     private var myGameRecordsListener: ListenerRegistration? = nil
-    private var membersListener: ListenerRegistration? = nil
+    private var myGameRecordsTask: Task<Void, Never>?
+    private var memberFetchTask: Task<Void, Never>?
+    @Published private(set) var memberProfilesLoad = MemberProfilesLoadState()
 
     /// メンバー一覧
     @Published var members: [Member] = []
@@ -37,6 +40,7 @@ final class StorageViewModel: ObservableObject {
         case unreadable(Int)
     }
     @Published private(set) var recordsState: RecordsState = .loading
+    @Published var leaveOperationFailed = false
     private var subscription = UUID()
 
     /// 月別にグルーピングした対局記録
@@ -53,6 +57,8 @@ final class StorageViewModel: ObservableObject {
 
     deinit {
         listeners.forEach { $0.remove() }
+        memberFetchTask?.cancel()
+        myGameRecordsTask?.cancel()
         myGameRecordsListener?.remove()
     }
 
@@ -62,27 +68,40 @@ final class StorageViewModel: ObservableObject {
         listeners.removeAll()
 
         stopMyGameRecords()
-        membersListener = nil
+        memberFetchTask?.cancel()
+        memberFetchTask = nil
+        memberProfilesLoad.reset()
         members = []
         gameResults = []
         gameRounds = []
         scores = []
     }
 
-    /// メンバーの購読を開始する
-    func startMembers() {
-        if membersListener != nil { return }
-
-        Task {
-            do { members = try await service.fetchMembers() }
-            catch { print("❌ fetchMembers error:", error) }
+    /// 所属記録と管理者が確認できる申請者の表示情報だけを読み込む。
+    func startMembers(for recordID: String) {
+        memberFetchTask?.cancel()
+        members = []
+        let token = memberProfilesLoad.begin(recordID: recordID)
+        guard let user = Auth.auth().currentUser else {
+            memberProfilesLoad.complete(recordID: recordID, token: token, succeeded: false,
+                                        sameSession: true, cancelled: false)
+            return
         }
-
-        let sub = service.subscribeMembers { [weak self] updated in
-            Task { @MainActor in self?.members = updated }
+        memberFetchTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let list = try await service.fetchRecordMemberProfiles(recordID: recordID)
+                guard memberProfilesLoad.complete(recordID: recordID, token: token, succeeded: true,
+                          sameSession: Auth.auth().currentUser === user, cancelled: Task.isCancelled) else { return }
+                members = list
+            } catch {
+                guard memberProfilesLoad.complete(recordID: recordID, token: token, succeeded: false,
+                          sameSession: Auth.auth().currentUser === user, cancelled: Task.isCancelled) else { return }
+                members = []
+                let failure = error as NSError
+                print("参加プロフィール取得失敗", failure.domain, failure.code)
+            }
         }
-        membersListener = sub
-        listeners.append(sub)
     }
 
     /// メンバーを追加する
@@ -116,68 +135,73 @@ final class StorageViewModel: ObservableObject {
     /// 自分の対局記録の購読を開始する
     func startMyGameRecords() {
         stopMyGameRecords()
-        guard let uid = Auth.auth().currentUser?.uid else {
+        guard let user = Auth.auth().currentUser else {
             recordsState = .failed
             return
         }
         let token = subscription
-        myGameRecordsListener = service.subscribeGameRecords(uid: uid) { [weak self] result in
-            Task { @MainActor in
-                guard let self, self.subscription == token, Auth.auth().currentUser?.uid == uid else { return }
-                switch result {
-                case .success(let (records, cached, unreadable)):
-                    self.gameRecords = records
-                    // 全件の変換に失敗しても、サーバーで0件と確認した扱いにはしない。
-                    if unreadable > 0 {
-                        self.recordsState = .unreadable(unreadable)
-                    } else {
-                        self.recordsState = cached ? .cached : .confirmed
+        myGameRecordsTask = Task { [weak self] in
+            do {
+                guard let self else { return }
+                let listener = try await service.subscribeGameRecords(user: user) { [weak self] result in
+                    Task { @MainActor in
+                        guard let self, self.subscription == token,
+                              Auth.auth().currentUser === user else { return }
+                        switch result {
+                        case .success(let (records, cached, unreadable)):
+                            self.gameRecords = records
+                            // 全件の変換に失敗しても、サーバーで0件と確認した扱いにはしない。
+                            if unreadable > 0 {
+                                self.recordsState = .unreadable(unreadable)
+                            } else {
+                                self.recordsState = cached ? .cached : .confirmed
+                            }
+                        case .failure(let error):
+                            self.failGameRecords(error)
+                        }
                     }
-                case .failure(let error):
-                    let failure = error as NSError
-                    print("記録一覧の取得に失敗", failure.domain, failure.code)
-                    self.gameRecords = []
-                    self.recordsState = .failed
                 }
+                // トークン確認中のログアウト・再購読で不要になったリスナーも解除する。
+                guard !Task.isCancelled, subscription == token,
+                      Auth.auth().currentUser === user else {
+                    listener.remove()
+                    return
+                }
+                myGameRecordsListener = listener
+            } catch {
+                guard let self, !Task.isCancelled, self.subscription == token,
+                      Auth.auth().currentUser === user else { return }
+                self.failGameRecords(error)
             }
         }
+    }
+
+    private func failGameRecords(_ error: Error) {
+        let failure = error as NSError
+        print("記録一覧の取得に失敗", failure.domain, failure.code)
+        gameRecords = []
+        recordsState = .failed
     }
 
     func stopMyGameRecords() {
         // remove後に届く旧セッションの通知も破棄する。
         subscription = UUID()
+        myGameRecordsTask?.cancel()
+        myGameRecordsTask = nil
         myGameRecordsListener?.remove()
         myGameRecordsListener = nil
         gameRecords = []
         recordsState = .loading
     }
 
-    /// 対局記録を追加する
-    func addGameRecord(date: Date,
-                       title: String,
-                       description: String? = nil) {
-        guard let uid = Auth.auth().currentUser?.uid else {
-            print("❌ addGameRecord error: 未ログイン")
-            return
-        }
-        Task {
-            do {
-                let inviteCode = try await service.generateUniqueInviteCode()
-                let record = GameRecord(
-                    id: nil,
-                    date: date,
-                    title: title,
-                    description: description,
-                    createdBy: uid,
-                    memberIDs: [uid],
-                    inviteCode: inviteCode,
-                    updatedAt: nil
-                )
-                try await service.addGameRecord(record)
-            } catch {
-                print("❌ addGameRecord error:", error)
-            }
-        }
+    /// 招待コードの確保・記録作成はサーバーで一括処理する。成功通知まで画面を閉じない。
+    func addGameRecord(date: Date, title: String, description: String? = nil, requestID: UUID) async throws {
+        _ = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("createGameRecord").call([
+                "title": title, "description": description ?? "",
+                "date": date.timeIntervalSince1970 * 1000,
+                "requestID": requestID.uuidString
+            ])
     }
 
     /// 対局記録を退会または削除する
@@ -187,13 +211,14 @@ final class StorageViewModel: ObservableObject {
                 try await leaveOrDeleteGameRecordAsync(record)
             } catch {
                 print("❌ leaveOrDeleteGameRecord error:", error)
+                leaveOperationFailed = true
             }
         }
     }
 
     /// 対局記録を退会または削除する
     private func leaveOrDeleteGameRecordAsync(_ record: GameRecord) async throws {
-        guard let uid = Auth.auth().currentUser?.uid else {
+        guard Auth.auth().currentUser != nil else {
             print("❌ leaveOrDeleteGameRecord: 未ログイン")
             return
         }
@@ -202,80 +227,23 @@ final class StorageViewModel: ObservableObject {
             return
         }
 
-        let members = record.memberIDs
-        let remaining = members.filter { $0 != uid }
-
-        if remaining.isEmpty {
-            try await service.deleteGameRecord(id: recordID)
-            return
-        }
-
-        var update: [String: Any] = [
-            "memberIDs": remaining
-        ]
-
-        if record.createdBy == uid, let newOwner = remaining.first {
-            update["createdBy"] = newOwner
-        }
-
-        let db = Firestore.firestore()
-        try await db.collection("gameRecords")
-            .document(recordID)
-            .updateData(update)
+        _ = try await Functions.functions(region: "asia-northeast2")
+            .httpsCallable("leaveGameRecord")
+            .call(["recordID": recordID])
     }
 
-    /// 招待コードで対局記録に参加する
+    /// 招待コードによる申請はサーバーで照合し、承認前に記録本文へアクセスしない。
     func joinGameRecord(byInviteCode code: String) async throws {
-        guard let uid = Auth.auth().currentUser?.uid else {
-            print("❌ joinGameRecord error: 未ログイン")
-            return
-        }
-
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-
-        let db = Firestore.firestore()
-
-        let snapshot = try await db.collection("gameRecords")
-            .whereField("inviteCode", isEqualTo: trimmed)
-            .limit(to: 1)
-            .getDocuments()
-
-        guard let doc = snapshot.documents.first else {
-            throw JoinError.notFound
-        }
-
-        let ref = doc.reference
-        let pendingRef = ref.collection("pendingMembers").document(uid)
-
-        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
-            do {
-                let current = try transaction.getDocument(ref)
-                let memberIDs = current.data()?["memberIDs"] as? [String] ?? []
-
-                if memberIDs.contains(uid) {
-                    return nil
-                }
-
-                let pendingSnap = try? transaction.getDocument(pendingRef)
-                if pendingSnap?.exists == true {
-                    return nil
-                }
-
-                transaction.setData(
-                    [
-                        "memberID": uid,
-                        "requestedAt": FieldValue.serverTimestamp()
-                    ],
-                    forDocument: pendingRef,
-                    merge: true
-                )
-            } catch {
-                errorPointer?.pointee = error as NSError
-                return nil
+        do {
+            _ = try await Functions.functions(region: "asia-northeast2")
+                .httpsCallable("requestGameRecordJoin").call(["code": trimmed])
+        } catch {
+            let failure = error as NSError
+            if failure.domain == FunctionsErrorDomain && failure.code == FunctionsErrorCode.notFound.rawValue {
+                throw JoinError.notFound
             }
-
-            return nil
+            throw error
         }
     }
 
@@ -309,29 +277,21 @@ final class StorageViewModel: ObservableObject {
         basePoints: Int,
         settlementRule: SettlementRule?,
         recordID: String,
-        players: [Player]
-    ) {
-        let ids = players.compactMap { $0.id }
-
+        playerIDs: [String],
+        submissionID: String
+    ) async throws {
         let result = GameResult(
-            id: nil,
+            id: submissionID,
             gameRecordID: recordID,
             date: date,
             title: title,
             rate: rate,
             basePoints: basePoints,
             settlementRule: settlementRule,
-            playerIDs: ids,
+            playerIDs: playerIDs,
             updatedAt: nil
         )
-
-        Task {
-            do {
-                try await service.addGameResult(result, to: recordID)
-            } catch {
-                print("❌ addGameResult error:", error)
-            }
-        }
+        try await service.addGameResult(result, to: recordID)
     }
 
     /// 対局結果を削除する
