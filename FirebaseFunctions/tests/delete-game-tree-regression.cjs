@@ -1,3 +1,10 @@
+//
+//  delete-game-tree-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
 const p='demo-mahjongrate-subscription';if(process.env.GCLOUD_PROJECT!==p||process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:18080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:19099'||process.env.FIREBASE_STORAGE_EMULATOR_HOST!=='127.0.0.1:19199')throw Error('Dedicated loopback demo only');

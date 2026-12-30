@@ -1,3 +1,10 @@
+//
+//  subscription.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {onCall, HttpsError, type CallableRequest}
   from "firebase-functions/v2/https";
 import {getAuth} from "firebase-admin/auth";

@@ -1,3 +1,10 @@
+//
+//  RegressionQAView.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import SwiftUI
 import Combine
 import FirebaseAuth

@@ -1,3 +1,10 @@
+//
+//  recordMembership.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";
 import {requirePaidOwnerEntitlement} from "./subscriptionEntitlement";

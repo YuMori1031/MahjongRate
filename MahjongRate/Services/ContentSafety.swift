@@ -1,3 +1,10 @@
+//
+//  ContentSafety.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// 新規・変更された自由入力のみを検査する。既存記録を自動変更しない。

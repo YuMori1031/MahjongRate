@@ -1,3 +1,10 @@
+//
+//  SubscriptionDeadline.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// A bounded wait also returns when the operation ignores cancellation.

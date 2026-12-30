@@ -1,3 +1,10 @@
+//
+//  subscription-rules-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 const fs=require('fs'), assert=require('assert/strict'), path=require('path');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');

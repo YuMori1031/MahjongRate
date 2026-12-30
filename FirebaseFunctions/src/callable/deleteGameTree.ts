@@ -1,3 +1,10 @@
+//
+//  deleteGameTree.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {FieldValue, getFirestore, type DocumentReference,
   type DocumentSnapshot, type Transaction} from "firebase-admin/firestore";
 import {randomUUID} from "node:crypto";

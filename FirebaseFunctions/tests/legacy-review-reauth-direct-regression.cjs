@@ -1,3 +1,10 @@
+//
+//  legacy-review-reauth-direct-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';// Actual Firebase client Auth SDK old password reauth; direct current
 // callable handler with real signed token claims. No Functions HTTP proof here.
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');const p='demo-mahjongrate-subscription';assert.equal(process.env.GCLOUD_PROJECT,p);assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:19099');assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:18080');assert.equal(process.env.FIREBASE_STORAGE_EMULATOR_HOST,'127.0.0.1:19199');assert(!process.env.GOOGLE_APPLICATION_CREDENTIALS&&!process.env.FIREBASE_TOKEN);process.env.MAHJONG_REVIEW_BRIDGE_ENABLED='true';

@@ -1,3 +1,10 @@
+//
+//  unverified-signup-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Synthetic only; this test advances the scheduler clock beyond the 1h cutoff.
 const assert = require("node:assert/strict");
 const {randomUUID} = require("node:crypto");

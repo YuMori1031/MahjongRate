@@ -1,3 +1,10 @@
+//
+//  PresetAvatarView.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import SwiftUI
 
 struct PresetAvatarView: View {

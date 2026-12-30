@@ -1,3 +1,10 @@
+//
+//  AuthProfilePhotoRESTQA.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// テスト専用CLI。本体のAuthProfilePhotoRESTをそのまま使い、loopbackだけに送信。

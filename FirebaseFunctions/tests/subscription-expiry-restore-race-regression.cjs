@@ -1,3 +1,10 @@
+//
+//  subscription-expiry-restore-race-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),{randomUUID,randomInt}=require('node:crypto');
 assert.equal(process.env.GCLOUD_PROJECT,'demo-mahjongrate-subscription');

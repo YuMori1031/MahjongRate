@@ -1,3 +1,10 @@
+//
+//  profileImageLease.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {getFirestore, type DocumentSnapshot} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";
 import {randomUUID} from "node:crypto";

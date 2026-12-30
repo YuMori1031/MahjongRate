@@ -1,3 +1,10 @@
+//
+//  review-account-cleanup-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 // Demo emulator only. No client data/production.
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');

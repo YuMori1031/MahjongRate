@@ -1,3 +1,10 @@
+//
+//  fixedAvatar.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Stable public IDs, shared with the shipped Swift asset/symbol allowlist.
 export const fixedAvatarIDs = [
   "person.blue", "cat.orange", "dog.green", "bird.purple",

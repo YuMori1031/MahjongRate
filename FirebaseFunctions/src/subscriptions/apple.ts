@@ -1,3 +1,10 @@
+//
+//  apple.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {createPrivateKey} from "node:crypto";

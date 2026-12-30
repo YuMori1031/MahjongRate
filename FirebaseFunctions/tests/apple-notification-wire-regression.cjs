@@ -1,3 +1,10 @@
+//
+//  apple-notification-wire-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Official localhost demo only. Direct store tests use synthetic fixtures;
 // HTTP requests target the real production-wired handler with no Apple config.
 const assert=require("node:assert/strict");

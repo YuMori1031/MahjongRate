@@ -1,3 +1,10 @@
+//
+//  firestore-rules-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Run only against a dedicated loopback demo emulator. No cloud credentials.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

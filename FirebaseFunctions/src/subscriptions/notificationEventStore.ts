@@ -1,3 +1,10 @@
+//
+//  notificationEventStore.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {getFirestore, Timestamp} from "firebase-admin/firestore";
 import {subscriptionCollection as col, type SubscriptionDomain}
   from "./reviewSubscriptionScope";

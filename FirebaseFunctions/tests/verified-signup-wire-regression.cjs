@@ -1,3 +1,10 @@
+//
+//  verified-signup-wire-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Actual Auth + Firestore + Storage client SDK against localhost-only demo.
 const assert=require("node:assert/strict");
 const {randomUUID}=require("node:crypto");

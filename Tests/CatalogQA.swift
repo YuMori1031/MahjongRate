@@ -1,3 +1,10 @@
+//
+//  CatalogQA.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Isolated simulator/emulator only; do not include in the shipping target.
 // See CatalogQA.md for fixture setup.
 import Foundation

@@ -1,3 +1,10 @@
+//
+//  StartupLogoModelTests.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // ローカルのSwift実行のみ。Firebaseや実機は使用しない。
 import Foundation
 

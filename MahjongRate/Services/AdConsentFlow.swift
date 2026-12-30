@@ -1,3 +1,10 @@
+//
+//  AdConsentFlow.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Combine
 
 /// UMP・ATT・広告SDKへのアクセスを分離し、同意フローを独立して検証する。

@@ -1,3 +1,10 @@
+//
+//  profile-image-wire-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');

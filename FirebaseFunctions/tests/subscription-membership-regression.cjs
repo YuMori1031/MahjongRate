@@ -1,3 +1,10 @@
+//
+//  subscription-membership-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';
 const assert=require('node:assert/strict'),{randomUUID,createHash}=require('node:crypto');
 const p='demo-mahjongrate-subscription';

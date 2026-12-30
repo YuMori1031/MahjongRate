@@ -1,3 +1,10 @@
+//
+//  recordMembership.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {onCall} from "firebase-functions/v2/https";
 import {ensureApp} from "../admin";
 import {callableOptions} from "./options";

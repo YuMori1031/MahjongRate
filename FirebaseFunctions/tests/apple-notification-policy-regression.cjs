@@ -1,3 +1,10 @@
+//
+//  apple-notification-policy-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Pure, synthetic protocol tests. Fake dependencies exist only here; they do
 // not verify Apple signatures or prove readiness of Apple credentials/network.
 const assert=require("node:assert/strict");

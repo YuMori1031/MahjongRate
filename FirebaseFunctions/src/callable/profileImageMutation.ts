@@ -1,3 +1,10 @@
+//
+//  profileImageMutation.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {getAuth} from "firebase-admin/auth";
 import {getStorage} from "firebase-admin/storage";
 import {FieldValue} from "firebase-admin/firestore";

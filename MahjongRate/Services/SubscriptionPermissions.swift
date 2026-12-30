@@ -1,3 +1,10 @@
+//
+//  SubscriptionPermissions.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// アドバイザリ表示のみ。Rules/Callable側の認可を代替しない。

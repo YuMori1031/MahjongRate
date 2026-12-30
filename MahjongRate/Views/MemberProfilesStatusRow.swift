@@ -1,3 +1,10 @@
+//
+//  MemberProfilesStatusRow.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import SwiftUI
 
 /// Actual list row used by the member management sheet, also usable in isolated UI QA.

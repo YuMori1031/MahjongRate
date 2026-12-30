@@ -1,3 +1,10 @@
+//
+//  SubscriptionDisplayPolicy.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// 表示・広告の状態のみ。サーバー側Rules/Callableが管理者権限を必ず再判定する。

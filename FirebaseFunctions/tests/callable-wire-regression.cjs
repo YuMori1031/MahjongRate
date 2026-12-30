@@ -1,3 +1,10 @@
+//
+//  callable-wire-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 const paidData=uid=>({schemaVersion:1,uid,status:"active",verifiedAt:new Date(Date.now()-1000),validUntil:new Date(Date.now()+3600000)});
 // Real Firebase SDK -> HTTP Functions emulator -> Auth/Firestore/Storage emulators.
 // Isolated synthetic credentials remain in process only; no cloud login.

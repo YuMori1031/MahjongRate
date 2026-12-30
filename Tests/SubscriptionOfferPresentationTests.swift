@@ -1,3 +1,10 @@
+//
+//  SubscriptionOfferPresentationTests.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 @main struct SubscriptionOfferPresentationTests {

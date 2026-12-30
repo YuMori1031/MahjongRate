@@ -1,3 +1,10 @@
+//
+//  AppUpdateUIFixture.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Isolated simulator UI fixture; no Firebase/Google Ads/network, never in app target.
 import SwiftUI
 

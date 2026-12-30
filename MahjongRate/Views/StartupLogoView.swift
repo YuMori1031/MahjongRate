@@ -1,3 +1,10 @@
+//
+//  StartupLogoView.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import SwiftUI
 
 /// システムのLaunchScreenと同じ背景色・透過画像・128ptの論理サイズで表示する。

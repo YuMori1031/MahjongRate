@@ -1,3 +1,10 @@
+//
+//  recordAccess.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {createHash, randomInt} from "node:crypto";
 import {getFirestore, FieldValue, Timestamp} from "firebase-admin/firestore";
 import {getStorage} from "firebase-admin/storage";

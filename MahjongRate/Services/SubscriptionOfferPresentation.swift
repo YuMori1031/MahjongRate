@@ -1,3 +1,10 @@
+//
+//  SubscriptionOfferPresentation.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// 購入画面ではStoreKit取得値からのみ料金・期間を組み立てる。未確定の試用は広告しない。

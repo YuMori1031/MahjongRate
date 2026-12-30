@@ -1,3 +1,10 @@
+//
+//  ResultAuthorPolicy.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// ローカル表示・作成時の再送照合用。権限を付与する判断ではなく、

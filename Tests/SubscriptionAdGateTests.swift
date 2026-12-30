@@ -1,3 +1,10 @@
+//
+//  SubscriptionAdGateTests.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 @MainActor private final class Fixture: AdConsentClient {

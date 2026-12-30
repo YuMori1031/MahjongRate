@@ -1,3 +1,10 @@
+//
+//  completedAccountLockRetirement.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {type Auth} from "firebase-admin/auth";
 import {Timestamp, type DocumentSnapshot, type Firestore}
   from "firebase-admin/firestore";

@@ -1,3 +1,10 @@
+//
+//  auth-photo-rest-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Run only with demo Auth emulator; no real credentials or network endpoints.
 // Execute the actual Swift helper via stdin, never expose the synthetic ID token.
 const assert=require("node:assert/strict");

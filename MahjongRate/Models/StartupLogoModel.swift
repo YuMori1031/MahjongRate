@@ -1,3 +1,10 @@
+//
+//  StartupLogoModel.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Combine
 
 /// アプリの初回起動だけ、ロゴの最小表示時間を管理する。

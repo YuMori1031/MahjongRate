@@ -1,3 +1,10 @@
+//
+//  PresetAvatar.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// Stable server allowlist, not arbitrary user-supplied SF Symbol/color strings.

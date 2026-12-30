@@ -1,3 +1,10 @@
+//
+//  options.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {type HttpsOptions} from "firebase-functions/v2/https";
 
 // 既存のTEST Functionsと同じ実行リソースに明示的に制限する。

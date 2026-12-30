@@ -1,3 +1,10 @@
+//
+//  reviewSubscriptionScope.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 export type SubscriptionDomain = "ordinary" | "review";
 export type SubscriptionCollection = "AccountTokens" | "TokenOwners" |
   "TransactionOwners" | "States" | "Entitlements" | "NotificationEvents" |

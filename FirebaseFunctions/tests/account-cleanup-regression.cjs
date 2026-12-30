@@ -1,3 +1,10 @@
+//
+//  account-cleanup-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 const paidData=uid=>({schemaVersion:1,uid,status:"active",verifiedAt:new Date(Date.now()-1000),validUntil:new Date(Date.now()+3600000)});
 // npm run build && node tests/account-cleanup-regression.cjs
 // Local-only: both emulators must be explicitly configured on loopback,

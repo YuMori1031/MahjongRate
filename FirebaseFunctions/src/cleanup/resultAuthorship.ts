@@ -1,3 +1,10 @@
+//
+//  resultAuthorship.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {FieldValue, type Firestore, type Transaction,
   type QueryDocumentSnapshot} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";

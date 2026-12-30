@@ -1,3 +1,10 @@
+//
+//  AppUpdatePolicyTests.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Local in-process URLProtocol fixtures; no requests to production.
 import Foundation
 

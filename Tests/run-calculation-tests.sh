@@ -1,4 +1,11 @@
 #!/bin/sh
+#
+#  run-calculation-tests.sh
+#  MahjongRate
+#
+#  Created by Yusuke Mori on 2026/12/31.
+#
+
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mahjong-calculation.XXXXXX")

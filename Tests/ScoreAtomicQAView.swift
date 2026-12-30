@@ -1,3 +1,10 @@
+//
+//  ScoreAtomicQAView.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Isolated emulator verification only. Not included in application target.
 // Fixture setup instructions: Tests/ScoreAtomicQA.md.
 import SwiftUI

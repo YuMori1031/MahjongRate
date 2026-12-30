@@ -1,3 +1,10 @@
+//
+//  appleNotificationV2.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {onRequest} from "firebase-functions/v2/https";
 import {ensureApp} from "../admin";
 import {appleSecrets, verifyAppleNotification} from "./apple";

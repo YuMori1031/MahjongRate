@@ -1,3 +1,10 @@
+//
+//  notificationPolicy.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {createHash, randomUUID} from "node:crypto";
 
 export type NotificationEnvironment = "Production" | "Sandbox";

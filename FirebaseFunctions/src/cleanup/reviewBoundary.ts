@@ -1,3 +1,10 @@
+//
+//  reviewBoundary.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {getFirestore, type Transaction, type DocumentSnapshot}
   from "firebase-admin/firestore";
 import {HttpsError, type CallableRequest} from "firebase-functions/v2/https";

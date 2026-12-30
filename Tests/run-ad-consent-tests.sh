@@ -1,4 +1,11 @@
 #!/bin/sh
+#
+#  run-ad-consent-tests.sh
+#  MahjongRate
+#
+#  Created by Yusuke Mori on 2026/12/31.
+#
+
 set -eu
 cd "$(dirname "$0")/.."
 TMP="$(mktemp -d /tmp/mahjong-ad-consent.XXXXXX)"

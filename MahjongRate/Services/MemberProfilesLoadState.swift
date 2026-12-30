@@ -1,3 +1,10 @@
+//
+//  MemberProfilesLoadState.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// One current record request. Late, cancelled, or different-session responses cannot change its status.

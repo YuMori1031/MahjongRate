@@ -1,3 +1,10 @@
+//
+//  entitlements.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {randomUUID} from "node:crypto";
 import {replayRef} from "./replayRetention";
 import {getFirestore, Timestamp, type Transaction}

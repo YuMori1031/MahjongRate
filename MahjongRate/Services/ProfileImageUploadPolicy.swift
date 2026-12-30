@@ -1,3 +1,10 @@
+//
+//  ProfileImageUploadPolicy.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// Deterministic policy, deliberately independent of the device's actual SCA service.

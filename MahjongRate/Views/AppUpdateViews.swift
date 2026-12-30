@@ -1,3 +1,10 @@
+//
+//  AppUpdateViews.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import SwiftUI
 
 /// 任意更新は既存の入力・アラートを遮らない小さな案内として表示する。

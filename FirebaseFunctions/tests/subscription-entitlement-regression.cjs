@@ -1,3 +1,10 @@
+//
+//  subscription-entitlement-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 // Unit tests by default; optional --demo-wire runs only on explicit local demo.
 // No Apple verification, StoreKit, real service, or production receipt ingestion.
 const assert = require("node:assert/strict");

@@ -1,3 +1,10 @@
+//
+//  AdConfiguration.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// 広告設定が欠けていても、本体機能を止めず広告だけを無効にする。

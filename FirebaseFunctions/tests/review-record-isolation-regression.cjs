@@ -1,3 +1,10 @@
+//
+//  review-record-isolation-regression.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';const assert=require('node:assert/strict'),{randomUUID,createHash}=require('node:crypto');const p='demo-mahjongrate-subscription';
 assert.equal(process.env.GCLOUD_PROJECT,p);assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:18080');assert(!process.env.GOOGLE_APPLICATION_CREDENTIALS&&!process.env.FIREBASE_TOKEN);process.env.MAHJONG_REVIEW_BRIDGE_ENABLED='true';
 const{initializeApp,deleteApp}=require('firebase-admin/app'),{getFirestore,Timestamp}=require('firebase-admin/firestore');const app=initializeApp({projectId:p,storageBucket:p+'.appspot.com'});const db=getFirestore(app);

@@ -1,3 +1,10 @@
+//
+//  subscription-ingestion-core-local.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';const assert=require('node:assert/strict'),{randomUUID,randomInt}=require('node:crypto');
 assert.equal(process.env.GCLOUD_PROJECT,'demo-mahjongrate-subscription');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:18080');

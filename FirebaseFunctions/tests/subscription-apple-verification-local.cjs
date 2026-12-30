@@ -1,3 +1,10 @@
+//
+//  subscription-apple-verification-local.cjs
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 'use strict';const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {SignedDataVerifier,Environment}=require('@apple/app-store-server-library');
 const {normalizeVerifiedTransaction,normalizeVerifiedStatus,officialAppleAdapter}=require('../lib/subscriptions/apple');

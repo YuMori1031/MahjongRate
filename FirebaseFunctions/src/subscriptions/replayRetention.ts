@@ -1,3 +1,10 @@
+//
+//  replayRetention.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {createHash} from "node:crypto";
 import {getFirestore, Timestamp, type Firestore, type Transaction}
   from "firebase-admin/firestore";

@@ -1,3 +1,10 @@
+//
+//  profileImage.ts
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import {type getStorage} from "firebase-admin/storage";
 
 // Callable base64 overhead is bounded. One image per authorized request.

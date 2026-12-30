@@ -1,3 +1,10 @@
+//
+//  AuthProfilePhotoREST.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// Firebase AuthのIDトークンで、本人のプロフィール写真属性だけを明示的に削除する。

@@ -1,3 +1,10 @@
+//
+//  ProfileImagePath.swift
+//  MahjongRate
+//
+//  Created by Yusuke Mori on 2026/12/31.
+//
+
 import Foundation
 
 /// Its output is only a validated object path. Legacy token URLs are never fetched.
