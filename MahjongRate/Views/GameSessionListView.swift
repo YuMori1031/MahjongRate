@@ -70,9 +70,18 @@ struct GameSessionListView: View {
 
     /// 対局結果一覧のルートビュー
     var body: some View {
-        ZStack {
-            sessionList
-            floatingAddSessionButton
+        sessionList
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    guard canManageSessions else { return }
+                    if hasReachedSessionLimit { isShowingSessionLimitAlert = true }
+                    else { isShowingAddSession = true }
+                } label: { Image(systemName: "plus") }
+                .accessibilityLabel("対局結果を追加")
+                .disabled(!canManageSessions)
+                AppMenuButton()
+            }
         }
         .navigationTitle("対局結果一覧")
         .navigationBarTitleDisplayMode(.inline)
@@ -141,7 +150,7 @@ struct GameSessionListView: View {
         List {
             if groupedSessions.isEmpty {
                 Section {
-                    Text("まだ対局結果がありません。\n右下の ＋ ボタンから追加してください。")
+                    Text("まだ対局結果がありません。\n右上の ＋ ボタンから追加してください。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.leading)
@@ -153,8 +162,6 @@ struct GameSessionListView: View {
                 }
             }
         }
-        // フローティング追加ボタンの下へ最終行が隠れないようにする。
-        .contentMargins(.bottom, 104, for: .scrollContent)
     }
 
     /// 指定月のセクションを生成する
@@ -250,33 +257,6 @@ struct GameSessionListView: View {
         .padding(.vertical, 4)
         .background(Color(.secondarySystemBackground))
         .clipShape(Capsule())
-    }
-
-    /// 対局追加ボタンのフローティング表示
-    private var floatingAddSessionButton: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button {
-                    if hasReachedSessionLimit {
-                        isShowingSessionLimitAlert = true
-                    } else {
-                        isShowingAddSession = true
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title2.weight(.semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 56, height: 56)
-                        .background(Color.blue)
-                        .clipShape(Circle())
-                        .shadow(radius: 3)
-                        .accessibilityLabel("対局結果を追加")
-                }
-                .padding(24)
-            }
-        }
     }
 
     /// 月ごとの文字列でグルーピングした対局一覧

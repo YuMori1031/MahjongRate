@@ -79,24 +79,6 @@ struct AddGameRecordView: View {
                         .foregroundColor(.secondary)
                 }
 
-                HStack {
-                    Spacer()
-                    Button {
-                        Task { await createRecord() }
-                    } label: {
-                        Text(isCreating ? "作成中…" : "作成")
-                            .font(.headline)
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 12)
-                            .background(canCreate ? Color.blue : Color.gray.opacity(0.3))
-                            .foregroundColor(.white)
-                            .cornerRadius(24)
-                            .shadow(radius: canCreate ? 3 : 0)
-                    }
-                    .disabled(!canCreate)
-                    Spacer()
-                }
-                .padding(.top, 8)
                 Spacer()
             }
             .padding(.horizontal, 24)
@@ -106,6 +88,12 @@ struct AddGameRecordView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("キャンセル") { dismiss() }.disabled(isCreating)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isCreating ? "作成中…" : "作成") {
+                        Task { await createRecord() }
+                    }
+                    .disabled(!canCreate)
                 }
             }
             .interactiveDismissDisabled(isCreating)

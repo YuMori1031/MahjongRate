@@ -207,22 +207,18 @@ struct EditSessionView: View {
                         Button("キャンセル") { dismiss() }
                             .disabled(isSaving)
                     }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(isSaving ? "保存中…" : "保存") {
+                            Task { await saveTapped() }
+                        }
+                        .disabled(!canSave)
+                    }
                 }
-                Button(isSaving ? "保存中…" : "保存") {
-                    Task { await saveTapped() }
+                .alert("エラー", isPresented: $showAlert) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(alertMessage)
                 }
-                .padding()
-                .frame(maxWidth: .infinity)
-                .foregroundColor(.white)
-                .background(canSave ? Color.blue : Color.gray.opacity(0.3))
-                .cornerRadius(8)
-                .padding()
-                .disabled(!canSave)
-        .alert("エラー", isPresented: $showAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(alertMessage)
-        }
             }
         }
     }

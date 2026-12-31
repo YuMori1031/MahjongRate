@@ -158,14 +158,16 @@ struct GameRecordDetailView: View {
         .navigationTitle(liveRecord.title.isEmpty ? "タイトルなし" : liveRecord.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isAdmin {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isAdmin {
                     Button {
                         if canManage { isShowingEditSheet = true } else { showingSubscriptionPlan = true }
                     } label: {
-                        Text(canManage ? "編集" : "編集（管理者プラン）")
+                        Image(systemName: "pencil")
                     }
+                    .accessibilityLabel(canManage ? "編集" : "編集（管理者プラン）")
                 }
+                AppMenuButton()
             }
         }
         .task {
@@ -408,11 +410,6 @@ struct GameRecordDetailView: View {
                           detail: "参加中: \(liveRecord.memberIDs.count)人", opensSheet: true)
             }
 
-            Link(destination: ContentSafety.supportURL) {
-                menuLabel("記録の不適切な内容を通報", icon: "flag")
-            }
-            Text("サポートフォームで雀レートを選び、対象の記録名・表示名・問題の内容を記入してください。パスワードや招待コードは送らないでください。")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -937,25 +934,6 @@ private struct EditRecordSheet: View {
                     .foregroundColor(.red)
             }
 
-            HStack {
-                Spacer()
-                Button {
-                    save()
-                } label: {
-                    Text(isSaving ? "保存中…" : "保存")
-                        .font(.headline)
-                        .padding(.horizontal, 40)
-                        .padding(.vertical, 12)
-                        .background(canSave ? Color.blue : Color.gray.opacity(0.3))
-                        .foregroundColor(.white)
-                        .cornerRadius(24)
-                        .shadow(radius: canSave ? 3 : 0)
-                }
-                .disabled(!canSave)
-                Spacer()
-            }
-            .padding(.top, 8)
-
             Spacer()
         }
         .padding(.horizontal, 24)
@@ -978,6 +956,10 @@ private struct EditRecordSheet: View {
                         dismiss()
                     }
                 }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isSaving ? "保存中…" : "保存") { save() }
+                    .disabled(!canSave)
             }
         }
     }

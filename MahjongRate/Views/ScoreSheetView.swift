@@ -128,16 +128,6 @@ struct ScoreSheetView: View {
                     }
                 }
 
-                Button(isSaving ? "保存中…" : "保存") {
-                    focusedField = nil
-                    Task { await save() }
-                }
-                .padding()
-                .frame(maxWidth: .infinity)
-                .foregroundColor(.white)
-                .background(canSave ? Color.blue : Color.gray)
-                .disabled(!canSave)
-                .cornerRadius(10)
             }
             .padding()
             .background(dismissArea)
@@ -153,6 +143,13 @@ struct ScoreSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("キャンセル") { dismiss() }.disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        focusedField = nil
+                        Task { await save() }
+                    }
+                    .disabled(!canSave)
                 }
             }
             .interactiveDismissDisabled(isSaving)

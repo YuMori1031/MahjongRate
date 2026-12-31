@@ -138,19 +138,6 @@ struct PlayerPickerView: View {
 
             }
 
-            Button {
-                commitSelectionAndClose()
-            } label: {
-                Text("保存（\(min(checkedPlayers.count, 10))人を反映）")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .foregroundColor(.white)
-                    .background(checkedPlayers.isEmpty ? Color.gray.opacity(0.3) : Color.blue)
-                    .cornerRadius(10)
-                    .padding()
-            }
-            .disabled(checkedPlayers.isEmpty || isSavingAdd || isDeletingPlayer)
         }
         .navigationTitle("プレイヤー")
         .navigationBarTitleDisplayMode(.inline)
@@ -159,6 +146,13 @@ struct PlayerPickerView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("閉じる") { dismiss() }
                     .disabled(isSavingAdd || isDeletingPlayer)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存（\(min(checkedPlayers.count, 10))人）") {
+                    commitSelectionAndClose()
+                }
+                .accessibilityLabel("保存（\(min(checkedPlayers.count, 10))人を反映）")
+                .disabled(checkedPlayers.isEmpty || isSavingAdd || isDeletingPlayer)
             }
         }
         .task {

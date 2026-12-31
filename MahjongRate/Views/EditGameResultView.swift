@@ -178,11 +178,6 @@ struct EditGameResultView: View {
                     }
                 }
 
-                Section {
-                    Color.clear
-                        .frame(height: 60)
-                        .listRowBackground(Color.clear)
-                }
             }
         }
         .navigationTitle("対局記録を編集")
@@ -192,26 +187,11 @@ struct EditGameResultView: View {
                 Button("キャンセル") { dismiss() }
                     .disabled(isSaving)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                Divider()
-                Button {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isSaving ? "保存中…" : "保存") {
                     Task { await saveTapped() }
-                } label: {
-                    Text(isSaving ? "保存中…" : "保存")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
                 }
                 .disabled(!canSave)
-                .foregroundColor(.white)
-                .background(canSave ? Color.blue : Color.gray.opacity(0.35))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-                .background(Color(.systemBackground))
             }
         }
         .sheet(isPresented: $isShowingPlayerPicker) {

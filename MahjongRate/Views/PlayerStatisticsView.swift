@@ -81,8 +81,11 @@ struct PlayerStatisticsView: View {
         .navigationTitle("プレイヤー統計")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("更新", systemImage: "arrow.clockwise") { reload += 1 }
-                .disabled(loading)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("更新", systemImage: "arrow.clockwise") { reload += 1 }
+                    .disabled(loading)
+                AppMenuButton()
+            }
         }
         .task(id: reload) { await load() }
     }

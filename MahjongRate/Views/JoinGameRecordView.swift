@@ -62,24 +62,6 @@ struct JoinGameRecordView: View {
                     .font(.footnote)
                     .foregroundColor(.secondary)
 
-                HStack {
-                    Spacer()
-                    Button {
-                        join()
-                    } label: {
-                        Text("参加")
-                            .font(.headline)
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 12)
-                            .background(canJoin ? Color.accentColor : Color.gray.opacity(0.3))
-                            .foregroundColor(.white)
-                            .cornerRadius(24)
-                            .shadow(radius: canJoin ? 3 : 0)
-                    }
-                    .disabled(!canJoin)
-                    Spacer()
-                }
-                .padding(.top, 8)
                 Spacer()
             }
             .padding(.horizontal, 24)
@@ -89,6 +71,12 @@ struct JoinGameRecordView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("キャンセル") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("参加") {
+                        join()
+                    }
+                    .disabled(!canJoin)
                 }
             }
         }

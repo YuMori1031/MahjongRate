@@ -23,13 +23,8 @@ struct RootView: View {
 
     /// NavigationStack のパス
     @State private var path: [GameRecord] = []
-    /// サイドメニューの表示状態
+    /// 共通メニューの表示状態
     @State private var isMenuOpen = false
-    /// プロフィール画面への遷移フラグ
-    @State private var navigateToProfile = false
-    /// アカウント設定画面への遷移フラグ
-    @State private var navigateToAccountSettings = false
-
     /// アプリ全体のルート構成
     var body: some View {
         rootContent
@@ -40,11 +35,12 @@ struct RootView: View {
             .onChange(of: scenePhase, handleSceneChange)
             .onChange(of: subscription.state) { _, _ in applySubscriptionAdvertising() }
             .onChange(of: admob.isPreparing, handlePreparingChange)
+            .onChange(of: auth.sessionState) { _, state in
+                if state != .ready { isMenuOpen = false }
+            }
             .onChange(of: auth.user == nil) { _, isSignedOut in
                 if isSignedOut {
                     path.removeAll()
-                    navigateToProfile = false
-                    navigateToAccountSettings = false
                     navigateToSubscription = false
                     isMenuOpen = false
                 }
@@ -63,8 +59,6 @@ struct RootView: View {
                         Button("購入内容を確認") {
                             purchaseService.bindExternalRequest(uid: auth.user?.uid)
                             path.removeAll()
-                            navigateToProfile = false
-                            navigateToAccountSettings = false
                             isMenuOpen = false
                             navigateToSubscription = true
                         }
@@ -85,65 +79,45 @@ struct RootView: View {
                     .background(Color(.systemBackground))
             }
 
-            ZStack(alignment: .leading) {
-                NavigationStack(path: $path) {
-                    Group {
-                        if auth.sessionState == .checking {
-                            ProgressView("ログイン状態を確認中…")
-                        } else if auth.sessionState == .retry {
-                            ContentUnavailableView {
-                                Label("ログイン状態を確認できません", systemImage: "wifi.exclamationmark")
-                            } description: {
-                                Text("通信環境を確認して再試行してください。")
-                            } actions: {
-                                Button("再試行") { auth.retrySession() }
-                                Button("ログアウト") { try? auth.signOut() }
-                            }
-                        } else if auth.user == nil {
-                            LoginView()
-                        } else {
-                            ContentView(
-                                path: $path,
-                                isMenuOpen: $isMenuOpen,
-                                navigateToProfile: $navigateToProfile,
-                                navigateToAccountSettings: $navigateToAccountSettings
-                            )
+            NavigationStack(path: $path) {
+                Group {
+                    if auth.sessionState == .checking {
+                        ProgressView("ログイン状態を確認中…")
+                    } else if auth.sessionState == .retry {
+                        ContentUnavailableView {
+                            Label("ログイン状態を確認できません", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text("通信環境を確認して再試行してください。")
+                        } actions: {
+                            Button("再試行") { auth.retrySession() }
+                            Button("ログアウト") { try? auth.signOut() }
                         }
-                    }
-                    .navigationDestination(for: GameRecord.self) { record in
-                        GameRecordDetailView(record: record)
-                    }
-                    .navigationDestination(isPresented: $navigateToProfile) {
-                        ProfileView()
-                    }
-                    .navigationDestination(isPresented: $navigateToAccountSettings) {
-                        AccountSettingsView()
-                    }
-                    .navigationDestination(isPresented: $navigateToSubscription) {
-                        SubscriptionDraftView()
+                    } else if auth.user == nil {
+                        LoginView()
+                    } else {
+                        ContentView(path: $path)
                     }
                 }
-                .allowsHitTesting(!isMenuOpen)
-                if isMenuOpen {
-                    Color.black.opacity(0.4)
-                        .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.easeInOut(duration: 0.22)) { isMenuOpen = false } }
-                        .zIndex(1)
-                        .transition(.opacity)
-
-                    MenuView(
-                        isOpen: $isMenuOpen,
-                        navigateToProfile: $navigateToProfile,
-                        navigateToAccountSettings: $navigateToAccountSettings,
-                        navigateToSubscription: $navigateToSubscription
-                    )
-                    .ignoresSafeArea()
-                    .zIndex(2)
-                    .transition(.move(edge: .leading))
+                .navigationDestination(for: GameRecord.self) { record in
+                    GameRecordDetailView(record: record)
+                }
+                .navigationDestination(isPresented: $navigateToSubscription) {
+                    SubscriptionDraftView()
                 }
             }
+            .environment(\.openAppMenu, auth.user != nil && auth.sessionState == .ready ? {
+                isMenuOpen = true
+            } : nil)
+            .sheet(isPresented: $isMenuOpen) {
+                NavigationStack {
+                    MenuView(isOpen: $isMenuOpen)
+                }
+                // 設定編集中のスワイプによる意図しない閉じ方を防ぐ。
+                // メニューの閉じるボタンと通常の戻る操作は引き続き利用できる。
+                .interactiveDismissDisabled()
+            }
             // NavigationStack の外側に独立した行として配置する。
-            // 下端のフローティングボタンや対局追加ボタンを覆わず、操作領域を確保する。
+            // 本体とは別の安全領域で広告設定の操作領域を確保する。
             if subscription.state(for: auth.user?.uid).mayShowAds && admob.privacyOptionsRequired {
                 Button {
                     Task { await admob.showPrivacyOptions() }

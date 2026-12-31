@@ -30,18 +30,6 @@ struct ContentView: View {
     /// 記録上限アラート表示フラグ
     @State private var showingRecordLimitAlert = false
 
-    /// サイドメニュー表示フラグ
-    @Binding var isMenuOpen: Bool
-
-    /// プロフィール画面遷移フラグ
-    @Binding var navigateToProfile: Bool
-
-    /// アカウント設定画面遷移フラグ
-    @Binding var navigateToAccountSettings: Bool
-
-    /// フローティングメニュー表示フラグ
-    @State private var isFabMenuPresented = false
-
     /// 現在のユーザーID
     private var currentUserID: String? {
         #if DEBUG
@@ -55,33 +43,22 @@ struct ContentView: View {
 
     /// 画面の本体
     var body: some View {
-        ZStack {
-            ZStack {
-                recordListView
-
-                if path.isEmpty && (vm.recordsState == .confirmed || !vm.gameRecords.isEmpty) {
-                    floatingButton
-                }
-            }
+        recordListView
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text("記録一覧")
                 }
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        withAnimation { isMenuOpen.toggle() }
-                    } label: {
-                        Image(systemName: "line.3.horizontal")
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if path.isEmpty && (vm.recordsState == .confirmed || !vm.gameRecords.isEmpty) {
+                        addRecordMenu
                     }
+                    AppMenuButton()
                 }
             }
             .task {
                 let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-                if !isPreview {
-                    vm.startMyGameRecords()
-                }
+                if !isPreview { vm.startMyGameRecords() }
             }
-        }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPlan) {
             NavigationStack { SubscriptionDraftView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingPlan = false } } } }
@@ -177,8 +154,6 @@ struct ContentView: View {
                     }
                 }
             }
-            // フローティング追加ボタンの下へ最終行が隠れないようにする。
-            .contentMargins(.bottom, 104, for: .scrollContent)
             .animation(.default, value: vm.gameRecords)
         }
     }
@@ -263,45 +238,22 @@ struct ContentView: View {
         .padding(.vertical, 6)
     }
 
-    /// フローティングボタン
-    private var floatingButton: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button {
-                    isFabMenuPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title2.weight(.semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 56, height: 56)
-                        .background(Color.blue)
-                        .clipShape(Circle())
-                        .shadow(radius: 3)
-                        .accessibilityLabel("記録を追加")
-                }
-                .padding(24)
-                .confirmationDialog(
-                    "記録の追加方法を選択",
-                    isPresented: $isFabMenuPresented
-                ) {
-                    Button(subscription.state(for: currentUserID).isPaid() ? "新しく記録を作成" : "記録を作成（管理者プラン）") {
-                        guard subscription.state(for: currentUserID).isPaid() else { showingPlan = true; return }
-                        if vm.gameRecords.count >= 50 {
-                            showingRecordLimitAlert = true
-                        } else {
-                            showingAddGameView = true
-                        }
-                    }
-                    Button("招待コードで参加") {
-                        showingJoinGameView = true
-                    }
-                } message: {
-                    Text("どの方法で記録を追加しますか？")
+    /// 作成と参加の選択肢をiOS標準の追加メニューにまとめる。
+    private var addRecordMenu: some View {
+        Menu {
+            Button(subscription.state(for: currentUserID).isPaid() ? "新しく記録を作成" : "記録を作成（管理者プラン）") {
+                guard subscription.state(for: currentUserID).isPaid() else { showingPlan = true; return }
+                if vm.gameRecords.count >= 50 {
+                    showingRecordLimitAlert = true
+                } else {
+                    showingAddGameView = true
                 }
             }
+            Button("招待コードで参加") { showingJoinGameView = true }
+        } label: {
+            Image(systemName: "plus")
         }
+        .accessibilityLabel("記録を追加")
     }
 
     /// 記録未作成時の表示
@@ -316,7 +268,7 @@ struct ContentView: View {
 
             Text(
                 """
-                右下のボタンから
+                右上の ＋ ボタンから
                 記録の作成や参加ができます。
                 """
             )
@@ -389,12 +341,7 @@ struct ContentView: View {
     vm.gameRecords = PreviewData.gameRecords
 
     return NavigationStack {
-        ContentView(
-            path: .constant([]),
-            isMenuOpen: .constant(false),
-            navigateToProfile: .constant(false),
-            navigateToAccountSettings: .constant(false)
-        )
+        ContentView(path: .constant([]))
     }
     .environmentObject(SubscriptionEntitlementReader())
 }

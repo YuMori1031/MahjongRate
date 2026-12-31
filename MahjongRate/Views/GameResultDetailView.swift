@@ -164,11 +164,20 @@ struct GameResultDetailView: View {
         .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("編集") {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
                     if canEditResult { isShowingEditSheet = true }
-                }
+                } label: { Image(systemName: "pencil") }
+                .accessibilityLabel("編集")
                 .disabled(!canEditResult)
+                Button {
+                    guard canEditResult else { return }
+                    if hasReachedRoundLimit { isShowingRoundLimitAlert = true }
+                    else { scoreSheetRoute = .new }
+                } label: { Image(systemName: "plus") }
+                .accessibilityLabel("対局を追加")
+                .disabled(!canEditResult || players.isEmpty || hasReachedRoundLimit)
+                AppMenuButton()
             }
         }
         .task {
@@ -378,26 +387,6 @@ struct GameResultDetailView: View {
             Spacer(minLength: 0)
             if !canEditResult { SubscriptionPermissionNotice(ownerUID: ownerUID) }
 
-            Button {
-                guard canEditResult else { return }
-                if hasReachedRoundLimit {
-                    isShowingRoundLimitAlert = true
-                } else {
-                    scoreSheetRoute = .new
-                }
-            } label: {
-                Text("対局を追加")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-            .disabled(!canEditResult || players.isEmpty || hasReachedRoundLimit)
-            .foregroundColor(.white)
-            .background((players.isEmpty || hasReachedRoundLimit) ? Color.gray.opacity(0.35) : Color.blue)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.top, 1)
-            .padding(.bottom, 12)
         }
     }
 

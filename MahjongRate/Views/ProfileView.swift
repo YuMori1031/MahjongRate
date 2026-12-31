@@ -74,24 +74,6 @@ struct ProfileView: View {
                 }
             }
 
-            HStack {
-                Spacer()
-                Button {
-                    vm.saveAll()
-                } label: {
-                    Text("保存")
-                        .font(.headline)
-                        .padding(.horizontal, 40)
-                        .padding(.vertical, 12)
-                        .background(vm.canSave ? Color.accentColor : Color.gray.opacity(0.3))
-                        .foregroundColor(.white)
-                        .cornerRadius(24)
-                        .shadow(radius: vm.canSave ? 3 : 0)
-                }
-                .disabled(!vm.canSave)
-                Spacer()
-            }
-
             Spacer(minLength: 24)
         }
         .padding(.horizontal, 24)
@@ -100,6 +82,14 @@ struct ProfileView: View {
 
         .navigationTitle("プロフィール")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("保存") {
+                    vm.saveAll()
+                }
+                .disabled(!vm.canSave)
+            }
+        }
 
         .onAppear {
             vm.onAppear()
