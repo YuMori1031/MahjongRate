@@ -12,6 +12,7 @@ import UIKit
 /// ネイティブ広告専用カード。通常の記録行と見分けられるよう広告表示を固定し、
 /// SDKのAdChoicesと登録済みアセットのみからクリック・インプレッションを扱う。
 struct NativeAdvertisementView: UIViewRepresentable {
+    @EnvironmentObject private var additionalAds: AdPresentationCoordinator
     let ad: NativeAd
     let isEligible: () -> Bool
 
@@ -20,16 +21,15 @@ struct NativeAdvertisementView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Card, context: Context) {
-        guard isEligible(), let presenter = AdPresentationCoordinator.presenter else {
-            view.nativeAd = nil
-            view.isHidden = true
-            return
-        }
-        view.isHidden = false
-        if view.nativeAd !== ad {
-            ad.rootViewController = presenter
-            view.render(ad)
-        }
+        // View value captureは更新のたび差し替え、Coordinatorを弱く参照して
+        // SDK登録の直前にも本物の現在の認可・アセット一致を確かめる。
+        let coordinator = additionalAds
+        view.prepare(ad, eligible: { [weak coordinator] in
+            isEligible() && coordinator?.canRenderNative(ad) == true
+        }, onRetired: { [weak coordinator] retired in
+            // SwiftUIのupdateUIView/layout実行中に公開stateを直接変更しない。
+            Task { @MainActor in coordinator?.discardRenderedNative(retired) }
+        })
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Card, context: Context) -> CGSize? {
@@ -39,8 +39,7 @@ struct NativeAdvertisementView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: Card, coordinator: ()) {
-        uiView.nativeAd = nil
-        uiView.isHidden = true
+        uiView.removeAdvertisement()
     }
 
     final class Card: NativeAdView {
@@ -55,6 +54,11 @@ struct NativeAdvertisementView: UIViewRepresentable {
         private let price = UILabel()
         private let store = UILabel()
         private let rating = UILabel()
+        private var pendingAd: NativeAd?
+        private weak var retiredAd: NativeAd?
+        private var stillEligible: () -> Bool = { false }
+        private var onRetired: ((NativeAd) -> Void)?
+        private var wasInWindow = false
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -107,12 +111,37 @@ struct NativeAdvertisementView: UIViewRepresentable {
             storeView = store
             starRatingView = rating
             adChoicesView = choices
+            // まだ広告をSDKに登録できていないレイアウト中は表示・クリックしない。
+            stack.alpha = 0
+            isUserInteractionEnabled = false
         }
 
         required init?(coder: NSCoder) { nil }
 
-        func render(_ ad: NativeAd) {
-            nativeAd = nil
+        func prepare(_ ad: NativeAd, eligible: @escaping () -> Bool,
+                     onRetired: @escaping (NativeAd) -> Void) {
+            stillEligible = eligible
+            self.onRetired = onRetired
+            guard stillEligible(), retiredAd !== ad else {
+                clearAdvertisement()
+                stillEligible = { false }
+                self.onRetired = nil
+                isHidden = true
+                return
+            }
+            isHidden = false
+            if nativeAd === ad { setNeedsLayout(); return }
+            if pendingAd !== ad {
+                clearAdvertisement()
+                isHidden = false
+                pendingAd = ad
+                populateAssets(ad)
+                invalidateIntrinsicContentSize()
+            }
+            setNeedsLayout()
+        }
+
+        private func populateAssets(_ ad: NativeAd) {
             func set(_ label: UILabel, _ value: String?) {
                 label.text = value
                 label.isHidden = value?.isEmpty != false
@@ -126,8 +155,74 @@ struct NativeAdvertisementView: UIViewRepresentable {
             set(rating, ad.starRating.map { "評価: \($0)/5" })
             icon.image = ad.icon?.image
             icon.isHidden = icon.image == nil
+            // メディアは実サイズの確定後に接続する。見出し等は高さ計算のみ。
+            media.mediaContent = nil
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard stillEligible() else {
+                if pendingAd != nil || nativeAd != nil {
+                    clearAdvertisement()
+                    stillEligible = { false }
+                    onRetired = nil
+                }
+                return
+            }
+            let mediaFrame = media.convert(media.bounds, to: self)
+            let qualifies = AdPlacementPolicy.canAttachNative(
+                inWindow: window != nil, eligible: stillEligible(), cardWidth: Double(bounds.width),
+                cardHeight: Double(bounds.height), mediaWidth: Double(media.bounds.width),
+                mediaHeight: Double(media.bounds.height), mediaFitsCard: bounds.insetBy(dx: -0.5, dy: -0.5).contains(mediaFrame))
+            if nativeAd != nil {
+                if !qualifies {
+                    clearAdvertisement()
+                    stillEligible = { false }
+                    onRetired = nil
+                }
+                return
+            }
+            guard qualifies, let ad = pendingAd, let presenter = AdPresentationCoordinator.presenter,
+                  stillEligible(), retiredAd !== ad else { return }
+            pendingAd = nil
+            ad.rootViewController = presenter
             media.mediaContent = ad.mediaContent
+            stack.alpha = 1
             nativeAd = ad
+            isUserInteractionEnabled = true
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                wasInWindow = true
+                setNeedsLayout()
+            } else if wasInWindow {
+                removeAdvertisement()
+            }
+        }
+
+        /// SDKへの登録解除、表示素材/クリック/保留の消去を必ずまとめて行う。
+        private func clearAdvertisement() {
+            let registered = nativeAd
+            nativeAd = nil
+            pendingAd = nil
+            media.mediaContent = nil
+            icon.image = nil
+            [headline, advertiser, body, callToAction, price, store, rating].forEach { $0.text = nil }
+            stack.alpha = 0
+            isUserInteractionEnabled = false
+            if let registered {
+                retiredAd = registered
+                onRetired?(registered)
+            }
+        }
+
+        func removeAdvertisement() {
+            clearAdvertisement()
+            stillEligible = { false }
+            onRetired = nil
+            isHidden = true
         }
     }
 }

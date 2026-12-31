@@ -122,6 +122,18 @@ import UIKit
         mayRequest && snapshot.safe && safeNow() && !isPresenting && Self.presenter != nil
     }
 
+    /// Viewの古い値captureではなく、最新の同意・本人・画面・ロード中の実アセットを再検査する。
+    func canRenderNative(_ candidate: NativeAd) -> Bool {
+        mayPresent && nativeAd === candidate
+    }
+
+    /// 同じ広告をいったん登録解除した後は別のカードへ持ち越さない。
+    func discardRenderedNative(_ candidate: NativeAd) {
+        guard nativeAd === candidate else { return }
+        nativeAd = nil
+        nativeLoadedAt = nil
+    }
+
     private func invalidateLoadedAds() {
         generation = UUID()
         interstitial = nil

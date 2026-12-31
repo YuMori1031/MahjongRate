@@ -53,5 +53,20 @@ import Foundation
         test(!revalidated(eligible: false), "uncertain or paid result rejects resume cache")
         test(!revalidated(safe: false), "active workflow rejects resume cache")
         test(!revalidated(time: 1801), "verification arriving too late rejects resume cache")
+        func native(window: Bool = true, eligible: Bool = true, width: Double = 320,
+                    height: Double = 380, mediaWidth: Double = 296, mediaHeight: Double = 160,
+                    fits: Bool = true) -> Bool {
+            AdPlacementPolicy.canAttachNative(inWindow: window, eligible: eligible, cardWidth: width,
+                cardHeight: height, mediaWidth: mediaWidth, mediaHeight: mediaHeight, mediaFitsCard: fits)
+        }
+        test(native(), "native attaches only with real valid geometry")
+        test(!native(window: false), "native detached card no attach")
+        test(!native(eligible: false), "native paid/unknown/pending no attach")
+        test(!native(width: 0, height: 0, mediaWidth: 0, mediaHeight: 0), "zero frame no registration")
+        test(!native(mediaWidth: 119.9), "media width below 120 refused")
+        test(!native(mediaHeight: 119.9), "media height below 120 refused")
+        test(native(mediaWidth: 120, mediaHeight: 120), "actual 120x120 threshold")
+        test(!native(fits: false), "clipped media no attach")
+        test(!native(mediaWidth: .infinity), "invalid geometry no attach")
     }
 }

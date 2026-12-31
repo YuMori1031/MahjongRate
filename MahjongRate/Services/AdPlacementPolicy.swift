@@ -60,6 +60,14 @@ struct AdPlacementPolicy {
         let age = now - loadedAt
         return age >= 0 && age < (format == .interstitial ? interstitialLifetime : appOpenLifetime)
     }
+    /// SDKへの登録前に、実メディア領域（動画広告120×120pt以上）と本体の配置を検査する。
+    static func canAttachNative(inWindow: Bool, eligible: Bool, cardWidth: Double, cardHeight: Double,
+                                mediaWidth: Double, mediaHeight: Double, mediaFitsCard: Bool) -> Bool {
+        inWindow && eligible && mediaFitsCard &&
+        [cardWidth, cardHeight, mediaWidth, mediaHeight].allSatisfy { $0.isFinite } &&
+        cardWidth >= 120 && cardHeight >= 120 && mediaWidth >= 120 && mediaHeight >= 120
+    }
+
     /// 候補を保持しただけでは表示しない。再確認後の資格・同意・本人・時刻を検査する。
     static func eligibleResumeCandidate(expectedUID: String, actualUID: String?,
                                         expectedRevision: Int, actualRevision: Int,
