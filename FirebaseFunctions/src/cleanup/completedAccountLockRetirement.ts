@@ -6,12 +6,16 @@
 //
 
 import {type Auth} from "firebase-admin/auth";
-import {Timestamp, type DocumentSnapshot, type Firestore}
+import {Timestamp, type DocumentSnapshot, type Firestore, type Transaction}
   from "firebase-admin/firestore";
 import {documentID} from "./recordMembership";
 
 export const completedAccountLockRetentionMs = 30 * 24 * 60 * 60 * 1000;
 type Outcome = "retired" | "retained";
+export type ScheduledRetirementGuard = {
+  allow: (tx: Transaction) => Promise<boolean>;
+  ownedImageExists: (uid: string) => Promise<boolean>;
+};
 
 /**
  * Only the current, explicitly completed ordinary lifecycle is eligible.
@@ -57,10 +61,13 @@ async function absent(auth: Auth, uid: string): Promise<boolean> {
  * @param {Auth} auth Admin Auth
  * @param {string} uid exact candidate UID
  * @param {number} now trusted invocation timestamp
+ * @param {ScheduledRetirementGuard | undefined} guard scheduled policy, lease
+ * and exact Storage existence recheck
  * @return {Promise<Outcome>} exact lock retirement result
  */
 export async function retireCompletedAccountLock(
   db: Firestore, auth: Auth, uid: string, now: number,
+  guard?: ScheduledRetirementGuard,
 ): Promise<Outcome> {
   documentID(uid);
   if (!Number.isSafeInteger(now) || now <= 0) {
@@ -80,7 +87,7 @@ export async function retireCompletedAccountLock(
     const collections = ["members", "reviewQAAccounts",
       "subscriptionEntitlements", "reviewSubscriptionEntitlements",
       "subscriptionAccountTokens", "reviewSubscriptionAccountTokens",
-      "profileImageUploadLocks"];
+      "profileImageUploadLocks", "inviteAttempts"];
     for (const name of collections) {
       if ((await tx.get(db.doc(name + "/" + uid))).exists) return "retained";
     }
@@ -89,6 +96,7 @@ export async function retireCompletedAccountLock(
       records.where("memberIDs", "array-contains", uid),
       records.where("createdBy", "==", uid),
       records.where("deletingBy", "==", uid),
+      db.collection("recordDeletionLocks").where("uid", "==", uid),
       db.collectionGroup("pendingMembers").where("memberID", "==", uid),
       db.collectionGroup("gameResults").where("createdBy", "==", uid),
       db.collectionGroup("gameRounds").where("createdBy", "==", uid),
@@ -105,8 +113,11 @@ export async function retireCompletedAccountLock(
     }
     // Re-check Auth as late as possible before the Firestore write. A
     // transaction retry repeats this check; any error rejects the operation.
+    if (guard && await guard.ownedImageExists(uid)) return "retained";
     if (!await absent(auth, uid)) return "retained";
+    // A concurrent legal hold/disable/lease change prevents the commit.
+    if (guard && !await guard.allow(tx)) return "retained";
     tx.delete(lock);
     return "retired";
-  });
+  }, guard ? {maxAttempts: 1} : undefined);
 }

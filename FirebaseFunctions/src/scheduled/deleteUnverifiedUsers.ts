@@ -6,6 +6,7 @@ import {FieldPath, getFirestore, type Firestore}
   from "firebase-admin/firestore";
 import {getStorage} from "firebase-admin/storage";
 import {ensureApp} from "../admin";
+import {runRetentionMaintenance} from "./retentionMaintenance";
 
 setGlobalOptions({maxInstances: 1, region: "asia-northeast2"});
 
@@ -133,10 +134,23 @@ export const deleteUnverifiedUsers = onSchedule({
   schedule: "every 60 minutes",
   timeZone: "Asia/Tokyo",
 }, async () => {
+  const invocationStarted = Date.now();
   ensureApp();
   const stats = await sweepUnverifiedUsers(Date.now(), getAuth(),
     getFirestore(), getStorage().bucket());
   logger.info("Unverified signup cleanup summary", stats);
   // 個々の削除失敗は成功扱いにしない。次の定期実行でも再判定する。
   if (stats.failed > 0) throw new Error("Unverified signup cleanup incomplete");
+  // Do not delay or change the original hourly outcome. Optional retention
+  // is default disabled, runs once/day and only inside a limited budget.
+  try {
+    const summary = await runRetentionMaintenance(Date.now(),
+      invocationStarted + 40_000, getAuth(), getFirestore(),
+      getStorage().bucket());
+    if (summary.state === "complete" || summary.state === "partial") {
+      logger.info("Retention maintenance summary", summary);
+    }
+  } catch {
+    logger.warn("Retention maintenance attempt failed");
+  }
 });
