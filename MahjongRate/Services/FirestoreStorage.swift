@@ -264,15 +264,16 @@ final class FirestoreStorage {
         return snap.documents.compactMap { try? $0.data(as: GameResult.self) }
     }
 
-    /// 対局結果の更新を購読する
+    /// 対局結果の更新を購読する。失敗・キャッシュ・変換不能を0件と区別する。
     @discardableResult
     func subscribeGameResults(
         for recordID: String,
-        onUpdate: @escaping ([GameResult]) -> Void
+        user: User,
+        onUpdate: @escaping (Result<(results: [GameResult], cached: Bool, unreadable: Int), Error>) -> Void
     ) -> ListenerRegistration {
-
         guard !recordID.isEmpty else {
-            onUpdate([])
+            onUpdate(.failure(NSError(domain: "GameResults", code: 1,
+                                      userInfo: [NSLocalizedDescriptionKey: "記録IDがありません。"])))
             return NoopListenerRegistration()
         }
 
@@ -280,15 +281,16 @@ final class FirestoreStorage {
             .document(recordID)
             .collection("gameResults")
             .order(by: "date", descending: true)
-            .addSnapshotListener { snap, error in
-                if let error = error {
-                    print("Firestore subscribeGameResults エラー:", error)
+            .addSnapshotListener(includeMetadataChanges: true) { snap, error in
+                guard Auth.auth().currentUser === user else { return }
+                if let error {
+                    onUpdate(.failure(error))
                     return
                 }
-                let list = snap?.documents.compactMap {
-                    try? $0.data(as: GameResult.self)
-                } ?? []
-                onUpdate(list)
+                guard let snap else { return }
+                let list = snap.documents.compactMap { try? $0.data(as: GameResult.self) }
+                let cached = snap.metadata.isFromCache || snap.metadata.hasPendingWrites
+                onUpdate(.success((list, cached, snap.documents.count - list.count)))
             }
     }
 

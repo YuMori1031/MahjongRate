@@ -28,6 +28,10 @@ struct GameSessionListView: View {
     @State private var isDeletingSession = false
     /// 対局結果上限アラート表示状態
     @State private var isShowingSessionLimitAlert: Bool = false
+    @State private var searchText = ""
+    @State private var isSearchPresented = false
+    @State private var sortOrder: LocalListSortOrder = .newestFirst
+    @State private var isShowingSortMenu = false
 
     /// 記録に所属する全プレイヤー
     @State private var allPlayers: [Player] = []
@@ -66,16 +70,26 @@ struct GameSessionListView: View {
     }
 
     /// 対局結果数の上限に達しているか
+    private var currentResults: [GameResult] { vm.gameResults(for: record.id) }
+    private var resultsState: StorageViewModel.RecordsState { vm.gameResultsState(for: record.id) }
     private var hasReachedSessionLimit: Bool {
-        vm.gameResults.count >= 100
+        currentResults.count >= 100
     }
 
 
     /// 対局結果一覧のルートビュー
     var body: some View {
         sessionList
+        .searchable(text: $searchText, isPresented: $isSearchPresented,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "タイトル・日付・プレイヤーで検索")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if !currentResults.isEmpty {
+                    Button { isShowingSortMenu = true } label: { Image(systemName: "arrow.up.arrow.down") }
+                        .accessibilityLabel("対局結果を並べ替え")
+                        .accessibilityValue(sortOrder.label)
+                }
                 Button {
                     guard canManageSessions else { return }
                     if hasReachedSessionLimit { isShowingSessionLimitAlert = true }
@@ -86,8 +100,18 @@ struct GameSessionListView: View {
                 AppMenuButton()
             }
         }
-        .navigationTitle("対局結果一覧")
+        .navigationTitle("対局結果")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("対局結果の並べ替え", isPresented: $isShowingSortMenu, titleVisibility: .visible) {
+            ForEach(LocalListSortOrder.allCases, id: \.self) { order in
+                Button(order.label + (sortOrder == order ? "（選択中）" : "")) {
+                    sortOrder = order
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("対局日またはタイトルで並べ替えます。")
+        }
         .task {
             if let id = record.id {
                 vm.startGameResults(for: id)
@@ -104,7 +128,7 @@ struct GameSessionListView: View {
             }
             roundCountListeners.removeAll()
         }
-        .onChange(of: vm.gameResults.map { $0.id ?? "" }) { _, _ in
+        .onChange(of: currentResults.map { $0.id ?? "" }) { _, _ in
             startRoundCountListenersIfNeeded()
         }
         .sheet(isPresented: $isShowingAddSession) {
@@ -148,31 +172,82 @@ struct GameSessionListView: View {
         }
     }
 
-    /// 月ごとに並べた対局一覧
+    /// 通信失敗、空キャッシュ、登録なし、検索での不一致を区別して表示する。
+    @ViewBuilder
     private var sessionList: some View {
-        List {
-            if groupedSessions.isEmpty {
-                Section {
-                    Text("まだ対局結果がありません。\n右上の ＋ ボタンから追加してください。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .padding(.vertical, 8)
+        if resultsState == .loading {
+            ProgressView("読み込み中…")
+        } else if resultsState == .failed || (resultsState == .cached && currentResults.isEmpty) {
+            ContentUnavailableView {
+                Label(resultsState == .failed ? "対局結果を取得できません" : "サーバーに確認中…",
+                      systemImage: "arrow.triangle.2.circlepath")
+            } description: {
+                Text("通信環境を確認してください。")
+            } actions: {
+                Button("再試行") { retryResults() }
+            }
+        } else if currentResults.isEmpty, case .unreadable(let count) = resultsState {
+            ContentUnavailableView {
+                Label("対局結果を読み込めません", systemImage: "exclamationmark.triangle")
+            } actions: {
+                unreadableNotice(count)
+            }
+        } else {
+            List {
+                if case .unreadable(let count) = resultsState {
+                    unreadableNotice(count)
                 }
-            } else {
-                ForEach(groupedSessions.keys.sorted(by: >), id: \.self) { monthKey in
-                    sessionSection(for: monthKey)
+                if currentResults.isEmpty {
+                    Section {
+                        Text("まだ対局結果がありません。\n右上の ＋ ボタンから追加してください。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .padding(.vertical, 8)
+                    }
+                } else {
+                    let sessions = sortedSessions
+                    if sessions.isEmpty {
+                        Section {
+                            ContentUnavailableView {
+                                Label(resultsState == .confirmed ? "一致する対局結果がありません" : "取得済みの対局結果に一致するものがありません",
+                                      systemImage: "magnifyingglass")
+                            } description: {
+                                Text("検索条件をご確認ください。")
+                            } actions: {
+                                Button("検索をクリア") { searchText = "" }
+                            }
+                        }
+                    } else if sortOrder.groupsByMonth {
+                        let groups = Dictionary(grouping: sessions) { LocalListQuery.monthKey(for: $0.date) }
+                        let keys = groups.keys.sorted { sortOrder == .newestFirst ? $0 > $1 : $0 < $1 }
+                        ForEach(keys, id: \.self) { key in
+                            Section(header: Text(key)) {
+                                ForEach(groups[key] ?? []) { session in
+                                    sessionRow(session)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(sessions) { session in
+                            sessionRow(session)
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// 指定月のセクションを生成する
-    private func sessionSection(for monthKey: String) -> some View {
-        Section(header: Text(monthKey)) {
-            ForEach(groupedSessions[monthKey] ?? []) { session in
-                sessionRow(session)
-            }
+    private func retryResults() {
+        if let recordID = record.id { vm.startGameResults(for: recordID, retry: true) }
+    }
+
+    private func unreadableNotice(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(count)件の対局結果を読み込めませんでした。")
+                .font(.subheadline)
+            Button("再試行") { retryResults() }
+                .buttonStyle(.bordered)
         }
     }
 
@@ -233,11 +308,9 @@ struct GameSessionListView: View {
         }
     }
 
-    /// 対局のプレイヤー名を連結した文字列
-    private func playerNamesText(for session: GameResult) -> String? {
-        guard !session.playerIDs.isEmpty else { return nil }
-        let names = session.playerIDs.map { playerByID[$0]?.name ?? $0 }
-        return names.joined(separator: " / ")
+    /// 検索には現在取得済みの表示名のみを使う。プレイヤーIDは検索対象にしない。
+    private func playerNames(for session: GameResult) -> [String] {
+        session.playerIDs.compactMap { playerByID[$0]?.name }
     }
 
     /// 表示用の局数
@@ -262,20 +335,19 @@ struct GameSessionListView: View {
         .clipShape(Capsule())
     }
 
-    /// 月ごとの文字列でグルーピングした対局一覧
-    private var groupedSessions: [String: [GameResult]] {
-        Dictionary(grouping: vm.gameResults) { session in
-            Self.monthFormatter.string(from: session.date)
+    private var sortedSessions: [GameResult] {
+        let terms = LocalListQuery.terms(for: searchText)
+        let sessions = currentResults.filter { session in
+            guard !terms.isEmpty else { return true }
+            let title = session.title.isEmpty ? "タイトルなし" : session.title
+            let fields = [title, "登録 \(session.playerIDs.count)人", "対局数 \(roundCountText(for: session))"]
+                + playerNames(for: session) + LocalListQuery.dateFields(for: session.date)
+            return LocalListQuery.matches(terms: terms, fields: fields)
+        }
+        return LocalListQuery.ordered(sessions, by: sortOrder, date: { $0.date }) {
+            $0.title.isEmpty ? "タイトルなし" : $0.title
         }
     }
-
-    /// 月表示用のフォーマッタ
-    private static let monthFormatter: DateFormatter = {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy年MM月"
-        df.locale = Locale(identifier: "ja_JP")
-        return df
-    }()
 
     /// プレイヤー一覧の購読を開始する
     private func startPlayersListenerIfNeeded() {
@@ -293,7 +365,7 @@ struct GameSessionListView: View {
     private func startRoundCountListenersIfNeeded() {
         guard let recordID = record.id, !recordID.isEmpty else { return }
 
-        let sessionIDs = Set(vm.gameResults.compactMap { $0.id })
+        let sessionIDs = Set(currentResults.compactMap { $0.id })
 
         for id in sessionIDs {
             if roundCountListeners[id] != nil { continue }

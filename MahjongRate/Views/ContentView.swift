@@ -21,11 +21,16 @@ struct ContentView: View {
     var onAdvertisingInteraction: () -> Void = {}
     @State private var isRecordListVisible = false
     @State private var suppressAdsAfterExit = false
+    @State private var searchText = ""
+    @State private var isSearchPresented = false
+    @State private var sortOrder: LocalListSortOrder = .newestFirst
+    @State private var isShowingSortMenu = false
 
     private var localAdSurfaceSafe: Bool {
         isRecordListVisible && path.isEmpty && vm.recordsState == .confirmed &&
         !showingAddGameView && !showingDeleteAlert && !showingJoinGameView &&
-        !showingRecordLimitAlert && !vm.leaveOperationFailed && !suppressAdsAfterExit
+        !showingRecordLimitAlert && !vm.leaveOperationFailed && !suppressAdsAfterExit &&
+        !LocalListQuery.blocksAdvertising(searchPresented: isSearchPresented, query: searchText, sortPresented: isShowingSortMenu)
     }
 
     private var wantsNativeAd: Bool { vm.gameRecords.count >= 3 && AdConfiguration.current?.nativeID != nil }
@@ -71,6 +76,11 @@ struct ContentView: View {
     /// 画面の本体
     var body: some View {
         recordListView
+            .searchable(text: $searchText, isPresented: $isSearchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "タイトル・説明・日付で検索")
+            .onChange(of: isSearchPresented) { _, _ in onAdvertisingInteraction() }
+            .onChange(of: searchText) { _, _ in onAdvertisingInteraction() }
             .onAppear { isRecordListVisible = true }
             .onDisappear { isRecordListVisible = false; onAdvertisingSurfaceChanged(false, false) }
             .onChange(of: localAdSurfaceSafe, initial: true) { _, safe in
@@ -94,9 +104,17 @@ struct ContentView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("記録一覧")
+                    Text("記録")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if path.isEmpty && !vm.gameRecords.isEmpty {
+                        Button {
+                            onAdvertisingInteraction()
+                            isShowingSortMenu = true
+                        } label: { Image(systemName: "arrow.up.arrow.down") }
+                        .accessibilityLabel("記録を並べ替え")
+                        .accessibilityValue(sortOrder.label)
+                    }
                     if path.isEmpty && (vm.recordsState == .confirmed || !vm.gameRecords.isEmpty) {
                         addRecordMenu
                     }
@@ -108,6 +126,17 @@ struct ContentView: View {
                 if !isPreview { vm.startMyGameRecords() }
             }
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("記録の並べ替え", isPresented: $isShowingSortMenu, titleVisibility: .visible) {
+            ForEach(LocalListSortOrder.allCases, id: \.self) { order in
+                Button(order.label + (sortOrder == order ? "（選択中）" : "")) {
+                    onAdvertisingInteraction()
+                    sortOrder = order
+                }
+            }
+            Button("キャンセル", role: .cancel) { onAdvertisingInteraction() }
+        } message: {
+            Text("更新日時またはタイトルで並べ替えます。")
+        }
         .sheet(isPresented: $showingAddGameView) {
             AddGameRecordView()
         }
@@ -173,31 +202,31 @@ struct ContentView: View {
                 if case .unreadable(let count) = vm.recordsState {
                     unreadableNotice(count)
                 }
-                let sectionKeys = groupedRecords.keys.sorted(by: >)
-                ForEach(sectionKeys, id: \.self) { key in
-                    Section(header: Text(key)) {
-                        let records = groupedRecords[key] ?? []
-
-                        let sortedRecords = records.sorted { lhs, rhs in
-                            let lDate = lhs.updatedAt?.dateValue() ?? lhs.date
-                            let rDate = rhs.updatedAt?.dateValue() ?? rhs.date
-                            return lDate > rDate
+                let records = sortedRecords
+                if records.isEmpty {
+                    Section {
+                        ContentUnavailableView {
+                            Label(vm.recordsState == .confirmed ? "一致する記録がありません" : "取得済みの記録に一致するものがありません",
+                                  systemImage: "magnifyingglass")
+                        } description: {
+                            Text("検索条件をご確認ください。")
+                        } actions: {
+                            Button("検索をクリア") { searchText = "" }
                         }
-
-                        ForEach(sortedRecords) { record in
-                            NavigationLink(value: record) {
-                                rowView(for: record)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button {
-                                    gameRecordToDeleteID = record.id
-                                    showingDeleteAlert = true
-                                } label: {
-                                    Label("退出", systemImage: "person.fill.xmark")
-                                }
-                                .tint(.red)
+                    }
+                } else if sortOrder.groupsByMonth {
+                    let groups = Dictionary(grouping: records) { LocalListQuery.monthKey(for: recordDate($0)) }
+                    let keys = groups.keys.sorted { sortOrder == .newestFirst ? $0 > $1 : $0 < $1 }
+                    ForEach(keys, id: \.self) { key in
+                        Section(header: Text(key)) {
+                            ForEach(groups[key] ?? []) { record in
+                                recordRow(record)
                             }
                         }
+                    }
+                } else {
+                    ForEach(records) { record in
+                        recordRow(record)
                     }
                 }
                 if nativeCardVisible, let advertisement = additionalAds.nativeAd {
@@ -220,6 +249,22 @@ struct ContentView: View {
                 .font(.subheadline)
             Button("再試行") { vm.startMyGameRecords() }
                 .buttonStyle(.bordered)
+        }
+    }
+
+    /// 検索・並べ替え後も元の記録オブジェクトと退出対象IDを保持する。
+    private func recordRow(_ record: GameRecord) -> some View {
+        NavigationLink(value: record) {
+            rowView(for: record)
+        }
+        .swipeActions(edge: .trailing) {
+            Button {
+                gameRecordToDeleteID = record.id
+                showingDeleteAlert = true
+            } label: {
+                Label("退出", systemImage: "person.fill.xmark")
+            }
+            .tint(.red)
         }
     }
 
@@ -386,15 +431,27 @@ struct ContentView: View {
         """
     }
 
-    /// 月別にグルーピングした対局記録
-    private var groupedRecords: [String: [GameRecord]] {
-        Dictionary(grouping: vm.gameRecords) { r in
-            let df = DateFormatter()
-            df.dateFormat = "yyyy年MM月"
-            let baseDate: Date = r.updatedAt?.dateValue() ?? r.date
-            return df.string(from: baseDate)
+    /// 既存の表示順と同様、更新日時がない記録は記録日を使う。
+    private func recordDate(_ record: GameRecord) -> Date {
+        record.updatedAt?.dateValue() ?? record.date
+    }
+
+    private var sortedRecords: [GameRecord] {
+        let terms = LocalListQuery.terms(for: searchText)
+        let records = vm.gameRecords.filter { record in
+            guard !terms.isEmpty else { return true }
+            let title = record.title.isEmpty ? "タイトルなし" : record.title
+            let role = record.createdBy == currentUserID ? "管理者" : "メンバー"
+            let fields = [title, record.description ?? "", role, "参加者 \(record.memberIDs.count)人"]
+                + LocalListQuery.dateFields(for: recordDate(record))
+                + LocalListQuery.dateFields(for: record.date)
+            return LocalListQuery.matches(terms: terms, fields: fields)
+        }
+        return LocalListQuery.ordered(records, by: sortOrder, date: recordDate) {
+            $0.title.isEmpty ? "タイトルなし" : $0.title
         }
     }
+
 }
 
 #Preview {

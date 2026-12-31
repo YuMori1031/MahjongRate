@@ -386,7 +386,7 @@ struct GameRecordDetailView: View {
             NavigationLink {
                 GameSessionListView(record: liveRecord)
             } label: {
-                menuLabel("対局結果", icon: "list.bullet.rectangle", detail: "登録済み: \(vm.gameResults.count)件")
+                menuLabel("対局結果", icon: "list.bullet.rectangle", detail: "登録済み: \(vm.gameResults(for: liveRecord.id).count)件")
             }
 
             if let id = liveRecord.id ?? record.id {

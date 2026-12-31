@@ -22,6 +22,8 @@ final class StorageViewModel: ObservableObject {
     private var listeners: [ListenerRegistration] = []
     private var myGameRecordsListener: ListenerRegistration? = nil
     private var myGameRecordsTask: Task<Void, Never>?
+    private var gameResultsListener: ListenerRegistration?
+    private var gameResultScope = GameResultObservationScope()
     private var memberFetchTask: Task<Void, Never>?
     @Published private(set) var memberProfilesLoad = MemberProfilesLoadState()
 
@@ -40,6 +42,7 @@ final class StorageViewModel: ObservableObject {
         case unreadable(Int)
     }
     @Published private(set) var recordsState: RecordsState = .loading
+    @Published private(set) var gameResultsState: RecordsState = .loading
     @Published var leaveOperationFailed = false
     private var subscription = UUID()
 
@@ -60,6 +63,7 @@ final class StorageViewModel: ObservableObject {
         memberFetchTask?.cancel()
         myGameRecordsTask?.cancel()
         myGameRecordsListener?.remove()
+        gameResultsListener?.remove()
     }
 
     /// 監視と保持データを初期化する
@@ -72,7 +76,7 @@ final class StorageViewModel: ObservableObject {
         memberFetchTask = nil
         memberProfilesLoad.reset()
         members = []
-        gameResults = []
+        stopGameResults()
         gameRounds = []
         scores = []
     }
@@ -252,21 +256,64 @@ final class StorageViewModel: ObservableObject {
         case notFound
     }
 
-    /// 対局結果の購読を開始する
-    func startGameResults(for recordID: String) {
-        Task {
-            do {
-                gameResults = try await service.fetchGameResults(for: recordID)
-            } catch {
-                print("❌ fetchGameResults error:", error)
-            }
+    /// 現在の記録・アカウントに対応する結果だけを表示と件数判定に渡す。
+    func gameResults(for recordID: String?) -> [GameResult] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return gameResults }
+        #endif
+        guard let recordID, let user = Auth.auth().currentUser, user.isEmailVerified,
+              gameResultScope.isCurrent(recordID: recordID, uid: user.uid) else { return [] }
+        return gameResults
+    }
+
+    func gameResultsState(for recordID: String?) -> RecordsState {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return .confirmed }
+        #endif
+        guard let recordID, let user = Auth.auth().currentUser, user.isEmailVerified,
+              gameResultScope.isCurrent(recordID: recordID, uid: user.uid) else { return .loading }
+        return gameResultsState
+    }
+
+    /// 同じ記録の詳細と結果画面では1つの購読を共有する。
+    func startGameResults(for recordID: String, retry: Bool = false) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return }
+        #endif
+        guard !recordID.isEmpty, let user = Auth.auth().currentUser, user.isEmailVerified else {
+            stopGameResults()
+            gameResultsState = .failed
+            return
         }
-        let sub = service.subscribeGameResults(for: recordID) { [weak self] updated in
+        if !retry, gameResultsListener != nil, gameResultsState != .failed,
+           gameResultScope.isCurrent(recordID: recordID, uid: user.uid) { return }
+
+        stopGameResults()
+        let generation = gameResultScope.begin(recordID: recordID, uid: user.uid)
+        gameResultsListener = service.subscribeGameResults(for: recordID, user: user) { [weak self] result in
             Task { @MainActor in
-                self?.gameResults = updated
+                guard let self, Auth.auth().currentUser === user,
+                      self.gameResultScope.accepts(recordID: recordID, uid: user.uid, generation: generation) else { return }
+                switch result {
+                case .success(let (results, cached, unreadable)):
+                    self.gameResults = results
+                    self.gameResultsState = unreadable > 0 ? .unreadable(unreadable) : (cached ? .cached : .confirmed)
+                case .failure(let error):
+                    let failure = error as NSError
+                    print("対局結果の取得に失敗", failure.domain, failure.code)
+                    self.gameResults = []
+                    self.gameResultsState = .failed
+                }
             }
         }
-        listeners.append(sub)
+    }
+
+    private func stopGameResults() {
+        gameResultScope.reset()
+        gameResultsListener?.remove()
+        gameResultsListener = nil
+        gameResults = []
+        gameResultsState = .loading
     }
 
     /// 対局結果を追加する

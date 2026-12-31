@@ -68,7 +68,7 @@ struct AddGameSessionView: View {
 
     /// 対局結果数の上限に達しているか
     private var hasReachedSessionLimit: Bool {
-        vm.gameResults.count >= 100
+        vm.gameResults(for: recordID).count >= 100
     }
 
     /// 選択中プレイヤー一覧
