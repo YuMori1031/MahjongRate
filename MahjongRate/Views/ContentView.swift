@@ -209,9 +209,7 @@ struct ContentView: View {
                             Label(vm.recordsState == .confirmed ? "一致する記録がありません" : "取得済みの記録に一致するものがありません",
                                   systemImage: "magnifyingglass")
                         } description: {
-                            Text("検索条件をご確認ください。")
-                        } actions: {
-                            Button("検索をクリア") { searchText = "" }
+                            Text("検索欄の「×」で条件を解除できます。")
                         }
                     }
                 } else if sortOrder.groupsByMonth {

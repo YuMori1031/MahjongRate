@@ -213,9 +213,7 @@ struct GameSessionListView: View {
                                 Label(resultsState == .confirmed ? "一致する対局結果がありません" : "取得済みの対局結果に一致するものがありません",
                                       systemImage: "magnifyingglass")
                             } description: {
-                                Text("検索条件をご確認ください。")
-                            } actions: {
-                                Button("検索をクリア") { searchText = "" }
+                                Text("検索欄の「×」で条件を解除できます。")
                             }
                         }
                     } else if sortOrder.groupsByMonth {
