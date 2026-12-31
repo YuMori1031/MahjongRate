@@ -141,7 +141,7 @@ struct PlayerListView: View {
                 }
             }
         }
-        .navigationTitle("プレイヤー一覧")
+        .navigationTitle("プレイヤー")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(isSavingAdd || isDeletingPlayer)
         .toolbar {

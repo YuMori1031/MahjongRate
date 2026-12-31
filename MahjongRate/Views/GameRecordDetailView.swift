@@ -689,7 +689,7 @@ private struct MemberManagementSheet: View {
             }
         }
         }
-        .navigationTitle("参加メンバー一覧")
+        .navigationTitle("参加メンバー")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
