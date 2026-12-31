@@ -28,6 +28,9 @@ import Foundation
         check(P.trial(eligible: false, isFreeTrial: true, duration: "7日", renewal: renewal) == nil)
         check(P.trial(eligible: nil, isFreeTrial: true, duration: "7日", renewal: renewal) == nil)
         check(P.trial(eligible: true, isFreeTrial: false, duration: "7日", renewal: renewal) == nil)
+        // 現在の月額・年額は無料体験なし。実際に返されたofferについてのみ表示する。
+        check(P.trial(eligible: true, isFreeTrial: false, duration: nil, renewal: renewal) == nil)
+        check(P.trial(eligible: true, isFreeTrial: false, duration: nil, renewal: P.renewal(price: "￥5,000", period: "1年")) == nil)
         check(P.trial(eligible: true, isFreeTrial: true, duration: nil, renewal: renewal) == nil)
         check(P.trial(eligible: true, isFreeTrial: true, duration: "7日", renewal: nil) == nil)
         let now = Date(timeIntervalSince1970: 1000)

@@ -108,11 +108,11 @@ struct SubscriptionDraftView: View {
                     Button("購入を復元") { Task { await restore() } }.disabled(busy)
                 } else {
                     Text("月額500円 / 年額5,000円（設定予定）")
-                    Text("対象者は7日間の無料体験（設定予定）。自動更新購読です。")
+                    Text("自動更新購読です。")
                     Text("購入サービスは準備中です。現在この画面から課金することはできません。")
                     Button("購入を復元") {}.disabled(true)
                 }
-                Text("自動更新購読です。無料体験の対象者は体験終了後に表示の料金で自動更新されます。更新・体験終了前にApple Accountのサブスクリプション設定から解約できます。購入前にAppleの確認画面で最終的な期間・価格・試用条件をご確認ください。")
+                Text("自動更新購読です。更新前にApple Accountのサブスクリプション設定から解約できます。購入前にAppleの確認画面で実際の料金・期間・更新条件をご確認ください。")
                     .font(.footnote)
             }
             Section {

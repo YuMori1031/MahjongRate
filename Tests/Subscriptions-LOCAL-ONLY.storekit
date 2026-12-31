@@ -43,22 +43,8 @@
           "familyShareable": false,
           "groupNumber": 1,
           "internalID": "F99AF9EC-947B-453A-928F-527D266CF1A1",
-          "introductoryOffer": {
-            "billingPlanType": "BILLED_UPFRONT",
-            "internalID": "E8062FB1-0AEF-42A8-8546-9C526453D9E6",
-            "numberOfPeriods": 1,
-            "paymentMode": "free",
-            "subscriptionPeriod": "P1W"
-          },
-          "introductoryOffers": [
-            {
-              "billingPlanType": "BILLED_UPFRONT",
-              "internalID": "E8062FB1-0AEF-42A8-8546-9C526453D9E6",
-              "numberOfPeriods": 1,
-              "paymentMode": "free",
-              "subscriptionPeriod": "P1W"
-            }
-          ],
+          "introductoryOffer": null,
+          "introductoryOffers": [],
           "localizations": [
             {
               "description": "購読中は広告非表示",
@@ -89,22 +75,8 @@
           "familyShareable": false,
           "groupNumber": 1,
           "internalID": "A1ED2127-431A-4E13-AB8C-679057BE16F3",
-          "introductoryOffer": {
-            "billingPlanType": "BILLED_UPFRONT",
-            "internalID": "03DCFB66-6F51-4707-B8D7-DC4B3B122A88",
-            "numberOfPeriods": 1,
-            "paymentMode": "free",
-            "subscriptionPeriod": "P1W"
-          },
-          "introductoryOffers": [
-            {
-              "billingPlanType": "BILLED_UPFRONT",
-              "internalID": "03DCFB66-6F51-4707-B8D7-DC4B3B122A88",
-              "numberOfPeriods": 1,
-              "paymentMode": "free",
-              "subscriptionPeriod": "P1W"
-            }
-          ],
+          "introductoryOffer": null,
+          "introductoryOffers": [],
           "localizations": [
             {
               "description": "購読中は広告非表示",
