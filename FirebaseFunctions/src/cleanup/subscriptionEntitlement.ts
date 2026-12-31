@@ -44,9 +44,9 @@ function compareTime(left: Timestamp, right: Timestamp): number {
  * @param {unknown} data サーバー専用文書データ
  * @param {string} uid 認証済み利用者のUID
  * @param {Timestamp} now サーバーの現在時刻
- * @return {boolean} 有効な有料管理者権利か
+ * @return {boolean} 有効な広告非表示契約か
  */
-export function hasPaidOwnerEntitlement(data: unknown, uid: string,
+export function hasVerifiedAdFreeEntitlement(data: unknown, uid: string,
   now: Timestamp): boolean {
   if (!validUID(uid) || !(now instanceof Timestamp) ||
       typeof data !== "object" || data === null || Array.isArray(data)) {
@@ -69,26 +69,26 @@ export function hasPaidOwnerEntitlement(data: unknown, uid: string,
 }
 
 /**
- * 所属/管理者の確認済みUIDに対する server-only entitlement を同一
+ * 認証済みUIDに対する広告非表示専用 server-only entitlement を同一
  * transaction 内で読み、期限・状態・型不正・欠落をfail closedにする。
- * 呼出元は書き込みより前に実行し、失敗時に操作を確定しないこと。
+ * 記録管理その他の機能権限の判定には使わないこと。
  * @param {Transaction} tx Firestore transaction
- * @param {string} uid 認証済み管理者UID
+ * @param {string} uid 認証済みUID
  * @param {SubscriptionDomain} domain trusted scope
  */
-export async function requirePaidOwnerEntitlement(tx: Transaction,
+export async function requireVerifiedAdFreeEntitlement(tx: Transaction,
   uid: string, domain: SubscriptionDomain = "ordinary"): Promise<void> {
   const deny = () => new HttpsError("failed-precondition",
-    "管理者として操作するには有効な有料プランが必要です。");
+    "広告非表示契約を確認できません。");
   if (!validUID(uid)) throw deny();
   await requireAccountDomain(tx, uid, domain === "review");
-  // During the bridge ordinary new paid operations never proceed.
+  // During the bridge ordinary paid ad-free grants remain disabled.
   const bridge = process.env.MAHJONG_REVIEW_BRIDGE_ENABLED === "true";
   if ((domain === "review") !== bridge) throw deny();
   const snapshot = await tx.get(getFirestore()
     .collection(subscriptionCollection(domain, "Entitlements")).doc(uid));
   // transaction retryごと、かつサーバー読み取り後の時刻で再検証する。
-  if (!hasPaidOwnerEntitlement(snapshot.data(), uid, Timestamp.now())) {
+  if (!hasVerifiedAdFreeEntitlement(snapshot.data(), uid, Timestamp.now())) {
     throw deny();
   }
 }

@@ -48,7 +48,7 @@ struct MenuView: View {
                 NavigationLink {
                     SubscriptionDraftView()
                 } label: {
-                    Label("管理者プラン", systemImage: "crown")
+                    Label("プレミアム（広告非表示）", systemImage: "crown")
                 }
             }
             Section {
@@ -79,7 +79,7 @@ struct MenuView: View {
                         confirmUnblockAll = true
                     }
                 }
-                Text("通報はサポートフォームで雀レートを選び、対象の記録名・表示名・問題の内容を記入してください。パスワードや招待コードは送らないでください。自動送信は行いません。")
+                Text("通報はサポートフォームで雀レートを選び、対象の記録名・表示名・問題の内容を記入してください。不適切な広告も通報できます。広告の表示内容と表示日時を記入してください。パスワードや招待コードは送らないでください。自動送信は行いません。")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("ブロックはこの端末のプロフィール表示に適用されます。共有対局の得点や記録は変更されません。")
                     .font(.caption)

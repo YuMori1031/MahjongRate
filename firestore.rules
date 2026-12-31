@@ -45,24 +45,7 @@ service cloud.firestore {
     function writable(r) {
       return member(r) && !('deletingBy' in get(recordPath(r)).data);
     }
-    // Entitlement is written only by an independently verified server.
-    // No client can establish subscription state or extend its expiry.
-    function paidData(d, uid) {
-      return d.keys().hasOnly(['schemaVersion','uid','status','validUntil','verifiedAt'])
-        && d.schemaVersion == 1 && d.uid == uid
-        && d.status in ['active','grace']
-        && d.validUntil is timestamp && d.verifiedAt is timestamp
-        && d.verifiedAt > timestamp.date(1970,1,1)
-        && d.verifiedAt <= request.time && d.verifiedAt <= d.validUntil
-        && request.time < d.validUntil;
-    }
-    function paid(uid) {
-      return (ordinary() && paidData(get(/databases/$(database)/documents/subscriptionEntitlements/$(uid)).data, uid))
-        || (review() && paidData(get(/databases/$(database)/documents/reviewSubscriptionEntitlements/$(uid)).data, uid));
-    }
-    function paidOwner(r) {
-      return owner(r) && paid(request.auth.uid);
-    }
+    // 管理者権限は所属と記録の所有者で判定する。購読は広告表示にのみ利用する。
     function owns(data) {
       return data.get('createdBy', '') == request.auth.uid;
     }
@@ -72,7 +55,7 @@ service cloud.firestore {
     function roundAuthor(r, s, n) {
       return resultAuthor(r,s) && owns(get(roundPath(r,s,n)).data);
     }
-    // Paid deletion is server-only. Persistent markers prohibit ID revival.
+    // Owner deletion is server-only. Persistent markers prohibit ID revival.
     function resultWritable(r,s) {
       return writable(r)
         && !exists(/databases/$(database)/documents/gameRecords/$(r)/resultDeletionLocks/$(s));
@@ -201,7 +184,7 @@ service cloud.firestore {
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','catalogRevision'])
             && request.resource.data.catalogRevision is string && request.resource.data.catalogRevision.size() == 36
             && request.resource.data.catalogRevision != resource.data.get('catalogRevision',''))
-          || (paidOwner(r)
+          || (owner(r)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','updatedAt'])
             && text(request.resource.data.title, 200)));
       match /pendingMembers/{uid} {
@@ -209,11 +192,11 @@ service cloud.firestore {
       }
       match /players/{p} {
         allow get, list: if member(r);
-        allow create: if writable(r) && paidOwner(r) && catalogChanged(r)
+        allow create: if writable(r) && owner(r) && catalogChanged(r)
           && request.resource.data.keys().hasOnly(['name','createdAt','archived'])
           && (!('archived' in request.resource.data) || request.resource.data.archived == false)
           && text(request.resource.data.name, 200);
-        allow update: if writable(r) && paidOwner(r) && catalogChanged(r)
+        allow update: if writable(r) && owner(r) && catalogChanged(r)
           && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
             && text(request.resource.data.name, 200))
             || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived'])
@@ -227,7 +210,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['gameRecordID','title','date','rate','basePoints','settlementRule','playerIDs','updatedAt','roundWriteRevision','createdBy'])
           && owns(request.resource.data)
           && validResult(r, request.resource.data);
-        allow update: if resultWritable(r,s) && (owns(resource.data) || paidOwner(r))
+        allow update: if resultWritable(r,s) && (owns(resource.data) || owner(r))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','date','rate','basePoints','settlementRule','playerIDs','updatedAt','roundWriteRevision'])
           && validResult(r, request.resource.data)
           && (request.resource.data.playerIDs == resource.data.playerIDs
@@ -236,11 +219,11 @@ service cloud.firestore {
         allow delete: if false;
         match /gameRounds/{n} {
           allow get, list: if member(r);
-          allow create: if roundWritable(r,s,n) && (resultAuthor(r,s) || paidOwner(r))
+          allow create: if roundWritable(r,s,n) && (resultAuthor(r,s) || owner(r))
             && owns(request.resource.data) && revisionChanged(r,s)
             && validRound(r,s,request.resource.data);
           allow update: if roundWritable(r,s,n)
-            && ((resultAuthor(r,s) && owns(resource.data)) || paidOwner(r))
+            && ((resultAuthor(r,s) && owns(resource.data)) || owner(r))
             && request.resource.data.get('createdBy','') == resource.data.get('createdBy','')
             && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy'])
             && revisionChanged(r,s) && validRound(r,s,request.resource.data);
@@ -249,10 +232,10 @@ service cloud.firestore {
             allow get, list: if member(r);
             allow create: if roundWritable(r,s,n)
               && ((resultAuthor(r,s) && owns(getAfter(roundPath(r,s,n)).data))
-                  || paidOwner(r))
+                  || owner(r))
               && revisionChanged(r,s) && roundRevisionChanged(r,s,n)
               && request.resource.data.playerID == p && validScore(r,s,n,p,request.resource.data);
-            allow update: if roundWritable(r,s,n) && (roundAuthor(r,s,n) || paidOwner(r))
+            allow update: if roundWritable(r,s,n) && (roundAuthor(r,s,n) || owner(r))
               && revisionChanged(r,s) && roundRevisionChanged(r,s,n)
               && request.resource.data.playerID == resource.data.playerID
               && validScore(r,s,n,p,request.resource.data);

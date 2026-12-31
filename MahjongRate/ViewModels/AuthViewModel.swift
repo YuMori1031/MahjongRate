@@ -108,6 +108,14 @@ final class AuthViewModel: ObservableObject {
         }
     }
 
+    /// 記録の操作可否表示に使うUID。購読状態は参照しない。
+    /// メール確認済みかつ現在のFirebaseアカウントと一致する場合だけ返す。
+    var verifiedRecordUID: String? {
+        guard sessionState == .ready, let user, user.isEmailVerified,
+              Auth.auth().currentUser === user else { return nil }
+        return user.uid
+    }
+
     /// 表示用のユーザー名
     var displayName: String {
         user?.displayName ?? "ゲスト"

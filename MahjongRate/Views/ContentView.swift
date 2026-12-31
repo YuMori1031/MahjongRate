@@ -13,8 +13,26 @@ import FirebaseCore
 struct ContentView: View {
     /// ストレージViewModel
     @StateObject private var vm = StorageViewModel.shared
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
-    @State private var showingPlan = false
+    @ObservedObject private var auth = AuthViewModel.shared
+    @EnvironmentObject private var additionalAds: AdPresentationCoordinator
+    @EnvironmentObject private var admob: AdmobController
+    var advertisingAllowed = false
+    var onAdvertisingSurfaceChanged: (Bool, Bool) -> Void = { _, _ in }
+    var onAdvertisingInteraction: () -> Void = {}
+    @State private var isRecordListVisible = false
+    @State private var suppressAdsAfterExit = false
+
+    private var localAdSurfaceSafe: Bool {
+        isRecordListVisible && path.isEmpty && vm.recordsState == .confirmed &&
+        !showingAddGameView && !showingDeleteAlert && !showingJoinGameView &&
+        !showingRecordLimitAlert && !vm.leaveOperationFailed && !suppressAdsAfterExit
+    }
+
+    private var wantsNativeAd: Bool { vm.gameRecords.count >= 3 && AdConfiguration.current?.nativeID != nil }
+    private var nativeCardVisible: Bool {
+        advertisingAllowed && localAdSurfaceSafe && wantsNativeAd &&
+        admob.canLoadBanner && additionalAds.nativeAd != nil
+    }
 
     /// ナビゲーションのパス
     @Binding var path: [GameRecord]
@@ -30,6 +48,15 @@ struct ContentView: View {
     /// 記録上限アラート表示フラグ
     @State private var showingRecordLimitAlert = false
 
+    init(path: Binding<[GameRecord]>, advertisingAllowed: Bool = false,
+         onAdvertisingSurfaceChanged: @escaping (Bool, Bool) -> Void = { _, _ in },
+         onAdvertisingInteraction: @escaping () -> Void = {}) {
+        self._path = path
+        self.advertisingAllowed = advertisingAllowed
+        self.onAdvertisingSurfaceChanged = onAdvertisingSurfaceChanged
+        self.onAdvertisingInteraction = onAdvertisingInteraction
+    }
+
     /// 現在のユーザーID
     private var currentUserID: String? {
         #if DEBUG
@@ -38,12 +65,33 @@ struct ContentView: View {
             return "preview-user"
         }
         #endif
-        return Auth.auth().currentUser?.uid
+        return auth.verifiedRecordUID
     }
 
     /// 画面の本体
     var body: some View {
         recordListView
+            .onAppear { isRecordListVisible = true }
+            .onDisappear { isRecordListVisible = false; onAdvertisingSurfaceChanged(false, false) }
+            .onChange(of: localAdSurfaceSafe, initial: true) { _, safe in
+                onAdvertisingSurfaceChanged(safe, wantsNativeAd)
+            }
+            .onChange(of: wantsNativeAd) { _, native in
+                onAdvertisingSurfaceChanged(localAdSurfaceSafe, native)
+            }
+            .onChange(of: path.isEmpty) { _, empty in
+                if !empty { suppressAdsAfterExit = false }
+            }
+            .simultaneousGesture(TapGesture().onEnded { onAdvertisingInteraction() })
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in onAdvertisingInteraction() })
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // ネイティブの実広告が表示された時だけバナーを外す。失敗時はバナーへ。
+                if advertisingAllowed && localAdSurfaceSafe && !nativeCardVisible && admob.canLoadBanner {
+                    AdMobBannerView(isEligible: { advertisingAllowed && localAdSurfaceSafe && !nativeCardVisible })
+                        .padding(.horizontal, 12)
+                        .background(Color(.systemBackground))
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text("記録一覧")
@@ -60,9 +108,6 @@ struct ContentView: View {
                 if !isPreview { vm.startMyGameRecords() }
             }
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingPlan) {
-            NavigationStack { SubscriptionDraftView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingPlan = false } } } }
-        }
         .sheet(isPresented: $showingAddGameView) {
             AddGameRecordView()
         }
@@ -80,6 +125,8 @@ struct ContentView: View {
             Button("退出", role: .destructive) {
                 if let id = gameRecordToDeleteID,
                    let record = vm.gameRecords.first(where: { $0.id == id }) {
+                    suppressAdsAfterExit = true
+                    onAdvertisingInteraction()
                     vm.leaveOrDeleteGameRecord(record)
                 }
             }
@@ -151,6 +198,15 @@ struct ContentView: View {
                                 .tint(.red)
                             }
                         }
+                    }
+                }
+                if nativeCardVisible, let advertisement = additionalAds.nativeAd {
+                    Section {
+                        NativeAdvertisementView(ad: advertisement,
+                            isEligible: { advertisingAllowed && localAdSurfaceSafe && admob.canLoadBanner })
+                            .listRowSeparator(.hidden)
+                    } header: {
+                        Text("広告").font(.caption)
                     }
                 }
             }
@@ -241,15 +297,20 @@ struct ContentView: View {
     /// 作成と参加の選択肢をiOS標準の追加メニューにまとめる。
     private var addRecordMenu: some View {
         Menu {
-            Button(subscription.state(for: currentUserID).isPaid() ? "新しく記録を作成" : "記録を作成（管理者プラン）") {
-                guard subscription.state(for: currentUserID).isPaid() else { showingPlan = true; return }
+            Button("新しく記録を作成") {
+                guard RecordPermissions.canCreate(verifiedUID: currentUserID) else { return }
                 if vm.gameRecords.count >= 50 {
                     showingRecordLimitAlert = true
                 } else {
                     showingAddGameView = true
                 }
             }
-            Button("招待コードで参加") { showingJoinGameView = true }
+            .disabled(!RecordPermissions.canCreate(verifiedUID: currentUserID))
+            Button("招待コードで参加") {
+                guard RecordPermissions.canCreate(verifiedUID: currentUserID) else { return }
+                showingJoinGameView = true
+            }
+            .disabled(!RecordPermissions.canCreate(verifiedUID: currentUserID))
         } label: {
             Image(systemName: "plus")
         }
@@ -343,5 +404,6 @@ struct ContentView: View {
     return NavigationStack {
         ContentView(path: .constant([]))
     }
-    .environmentObject(SubscriptionEntitlementReader())
+    .environmentObject(AdmobController())
+    .environmentObject(AdPresentationCoordinator())
 }

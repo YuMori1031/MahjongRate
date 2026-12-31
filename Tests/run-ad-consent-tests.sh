@@ -14,3 +14,7 @@ swiftc -swift-version 6 MahjongRate/Services/AdConsentFlow.swift Tests/AdConsent
 "$TMP/test"
 swiftc -swift-version 6 MahjongRate/Services/AdConfiguration.swift Tests/AdConfigurationTests.swift -o "$TMP/config-test"
 "$TMP/config-test"
+swiftc -swift-version 6 MahjongRate/Services/AdPlacementPolicy.swift Tests/AdPlacementPolicyTests.swift -o "$TMP/placement-test"
+"$TMP/placement-test"
+swiftc -swift-version 6 MahjongRate/Services/AdConsentFlow.swift Tests/SubscriptionAdGateTests.swift -o "$TMP/subscription-gate-test"
+"$TMP/subscription-gate-test"

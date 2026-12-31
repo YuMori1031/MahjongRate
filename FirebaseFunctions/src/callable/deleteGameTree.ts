@@ -12,7 +12,6 @@ import {HttpsError, onCall}
   from "firebase-functions/v2/https";
 import {ensureApp} from "../admin";
 import {documentID} from "../cleanup/recordMembership";
-import {requirePaidOwnerEntitlement} from "../cleanup/subscriptionEntitlement";
 import {callableOptions} from "./options";
 import {requestReviewRecordIdentity, requireAccountDomain, requireRecordRoster}
   from "../cleanup/reviewBoundary";
@@ -67,7 +66,6 @@ async function authorize(tx: Transaction, caller: string, record: Ref,
   if (!parent.exists || parent.get("gameRecordID") !== record.id) {
     throw unsafe();
   }
-  await requirePaidOwnerEntitlement(tx, caller, qa ? "review" : "ordinary");
   return false;
 }
 

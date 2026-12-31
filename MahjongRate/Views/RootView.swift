@@ -25,6 +25,40 @@ struct RootView: View {
     @State private var path: [GameRecord] = []
     /// 共通メニューの表示状態
     @State private var isMenuOpen = false
+    @StateObject private var additionalAds = AdPresentationCoordinator()
+    @State private var recordSurfaceSafe = false
+    @State private var prefersNative = false
+    @State private var backgroundAt: TimeInterval?
+    @State private var refreshSerial = UUID()
+    @State private var foregroundCheckPending = false
+
+    private var verifiedFree: Bool {
+        guard auth.sessionState == .ready, let uid = auth.user?.uid,
+              let current = Auth.auth().currentUser, current.uid == uid, current.isEmailVerified,
+              auth.user?.isEmailVerified == true, !purchaseService.isBusy,
+              purchaseService.externalRequest == nil,
+              !subscription.hasUnresolvedPurchase(for: uid) else { return false }
+        return subscription.state(for: uid).mayShowAds
+    }
+
+    private var safeRecordList: Bool {
+        recordSurfaceSafe && path.isEmpty && !isMenuOpen && !navigateToSubscription &&
+        !admob.isPreparing && !admob.privacyOptionsError && !purchaseService.isBusy &&
+        purchaseService.externalRequest == nil && scenePhase == .active &&
+        backgroundAt == nil && !foregroundCheckPending
+    }
+
+    private var currentlyEligible: Bool { verifiedFree && admob.canLoadBanner && !foregroundCheckPending }
+
+    private var adSnapshot: AdPresentationCoordinator.Snapshot {
+        .init(uid: auth.user?.uid, eligible: verifiedFree && admob.hasValidAdConsent && !foregroundCheckPending,
+              consentRevision: admob.bannerRevision, personalized: admob.allowPersonalizedAds,
+              safe: safeRecordList, prefersNative: prefersNative)
+    }
+
+    private func updateAdPlacements() {
+        additionalAds.update(adSnapshot, eligible: { currentlyEligible }, safe: { safeRecordList })
+    }
     /// アプリ全体のルート構成
     var body: some View {
         rootContent
@@ -34,9 +68,35 @@ struct RootView: View {
             }
             .onChange(of: scenePhase, handleSceneChange)
             .onChange(of: subscription.state) { _, _ in applySubscriptionAdvertising() }
+            .onChange(of: purchaseService.isBusy) { _, _ in
+                if purchaseService.isBusy { additionalAds.cancelResume() }
+                applySubscriptionAdvertising()
+            }
+            .onChange(of: purchaseService.externalRequest != nil) { _, _ in
+                additionalAds.cancelResume()
+                applySubscriptionAdvertising()
+            }
+            .onChange(of: adSnapshot, initial: true) { _, _ in updateAdPlacements() }
+            .onChange(of: path.count) { old, new in
+                if old == 0 && new > 0 {
+                    if verifiedFree { additionalAds.beginRecordVisit() }
+                    else { additionalAds.cancelRecordVisit() }
+                } else if old > 0 && new == 0 && currentlyEligible {
+                    additionalAds.finishRecordVisit()
+                } else {
+                    additionalAds.cancelRecordVisit()
+                }
+            }
             .onChange(of: admob.isPreparing, handlePreparingChange)
             .onChange(of: auth.sessionState) { _, state in
-                if state != .ready { isMenuOpen = false }
+                if state != .ready { isMenuOpen = false; additionalAds.cancelResume(); additionalAds.cancelRecordVisit() }
+                applySubscriptionAdvertising()
+            }
+            .onChange(of: auth.user?.uid) { _, uid in
+                additionalAds.cancelResume()
+                additionalAds.cancelRecordVisit()
+                admob.setAdvertisingIdentity(uid)
+                applySubscriptionAdvertising()
             }
             .onChange(of: auth.user == nil) { _, isSignedOut in
                 if isSignedOut {
@@ -48,8 +108,7 @@ struct RootView: View {
     }
 
     private var rootContent: some View {
-        let hideAdsForScreenshot = false
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             if purchaseService.externalRequest != nil {
                 HStack {
                     if auth.user == nil {
@@ -70,15 +129,6 @@ struct RootView: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: 44)
             }
-            if !hideAdsForScreenshot && subscription.state(for: auth.user?.uid).mayShowAds && admob.canLoadBanner && auth.user != nil {
-                AdMobBannerView()
-                    .id(admob.bannerRevision)
-                    .frame(height: 50)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .background(Color(.systemBackground))
-            }
-
             NavigationStack(path: $path) {
                 Group {
                     if auth.sessionState == .checking {
@@ -95,7 +145,13 @@ struct RootView: View {
                     } else if auth.user == nil {
                         LoginView()
                     } else {
-                        ContentView(path: $path)
+                        ContentView(path: $path, advertisingAllowed: currentlyEligible && safeRecordList && !additionalAds.isPresenting,
+                                    onAdvertisingSurfaceChanged: { safe, native in
+                            recordSurfaceSafe = safe
+                            prefersNative = native
+                            if !safe { additionalAds.cancelResume() }
+                        }, onAdvertisingInteraction: { additionalAds.cancelPendingFullscreenOnInteraction() })
+                            .environmentObject(additionalAds)
                     }
                 }
                 .navigationDestination(for: GameRecord.self) { record in
@@ -118,8 +174,9 @@ struct RootView: View {
             }
             // NavigationStack の外側に独立した行として配置する。
             // 本体とは別の安全領域で広告設定の操作領域を確保する。
-            if subscription.state(for: auth.user?.uid).mayShowAds && admob.privacyOptionsRequired {
+            if verifiedFree && safeRecordList && admob.privacyOptionsRequired && !additionalAds.isPresenting {
                 Button {
+                    additionalAds.cancelPendingFullscreenOnInteraction()
                     Task { await admob.showPrivacyOptions() }
                 } label: {
                     Label("広告のプライバシー設定", systemImage: "hand.raised")
@@ -142,29 +199,57 @@ struct RootView: View {
     }
 
     private func handleSceneChange(_ old: ScenePhase, _ phase: ScenePhase) {
-        if phase == .active { Task { await refreshSubscription() } }
-    }
-
-    private func applySubscriptionAdvertising() {
-        let allowed = subscription.state(for: auth.user?.uid).mayShowAds
-        admob.setSubscriptionAdvertisingAllowed(allowed)
-        if allowed { Task { await admob.prepare() } }
-    }
-
-    private func handlePreparingChange(_ old: Bool, _ preparing: Bool) {
-        if !preparing && subscription.state(for: auth.user?.uid).mayShowAds {
-            Task { await admob.prepare() }
+        if phase == .background {
+            backgroundAt = AdPresentationCoordinator.now
+            additionalAds.cancelResume()
+        }
+        if phase == .active {
+            let activeAt = AdPresentationCoordinator.now
+            let wasConfirmedFree = verifiedFree && admob.hasValidAdConsent
+            additionalAds.beginResume(backgroundAt: backgroundAt, activeAt: activeAt, uid: auth.user?.uid)
+            foregroundCheckPending = true
+            if wasConfirmedFree { admob.pauseForForegroundRefresh() }
+            else { admob.setSubscriptionAdvertisingAllowed(false) }
+            backgroundAt = nil
+            Task { await refreshSubscription(foregroundRefresh: wasConfirmedFree) }
         }
     }
 
-    private func refreshSubscription() async {
-        admob.setSubscriptionAdvertisingAllowed(false)
+    private func applySubscriptionAdvertising() {
+        admob.setAdvertisingIdentity(auth.user?.uid)
+        admob.setSubscriptionAdvertisingAllowed(verifiedFree)
+        if verifiedFree { Task { await admob.prepare() } }
+    }
+
+    private func handlePreparingChange(_ old: Bool, _ preparing: Bool) {
+        if preparing { additionalAds.cancelResume() }
+        if !preparing && verifiedFree { Task { await admob.prepare() } }
+    }
+
+    private func refreshSubscription(foregroundRefresh: Bool = false) async {
+        let request = UUID()
+        refreshSerial = request
         let uid = auth.user?.uid
+        admob.setAdvertisingIdentity(uid)
+        if foregroundRefresh && verifiedFree {
+            admob.pauseForForegroundRefresh()
+        } else {
+            additionalAds.cancelResume()
+            admob.setSubscriptionAdvertisingAllowed(false)
+        }
         await subscription.refresh(uid: uid)
-        guard uid == auth.user?.uid, !Task.isCancelled else { return }
-        let allowed = subscription.state(for: uid).mayShowAds
-        admob.setSubscriptionAdvertisingAllowed(allowed)
-        if allowed { await admob.prepare() }
+        guard refreshSerial == request, uid == auth.user?.uid, !Task.isCancelled else { return }
+        admob.setSubscriptionAdvertisingAllowed(verifiedFree)
+        if verifiedFree { await admob.prepare() }
+        guard refreshSerial == request, uid == auth.user?.uid, !Task.isCancelled else { return }
+        foregroundCheckPending = false
+        updateAdPlacements()
+        if foregroundRefresh && currentlyEligible && safeRecordList {
+            additionalAds.finishResume(uid: uid, consentRevision: admob.bannerRevision,
+                                       personalized: admob.allowPersonalizedAds)
+        } else {
+            additionalAds.cancelResume()
+        }
     }
 }
 

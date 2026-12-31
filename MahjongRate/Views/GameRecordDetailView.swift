@@ -20,8 +20,7 @@ struct GameRecordDetailView: View {
 
     /// ストレージViewModel
     @ObservedObject private var vm = StorageViewModel.shared
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
-    @State private var showingSubscriptionPlan = false
+    @ObservedObject private var auth = AuthViewModel.shared
 
     /// 画面上で表示する最新の記録
     @State private var liveRecord: GameRecord
@@ -61,30 +60,35 @@ struct GameRecordDetailView: View {
     }
 
     /// 自分のUID
-    private var myUID: String? { Auth.auth().currentUser?.uid }
+    private var myUID: String? { auth.verifiedRecordUID }
 
     /// 管理者のUID
     private var ownerUID: String? { liveRecord.createdBy }
 
-    private var canManage: Bool { isAdmin && subscription.state(for: myUID).isPaid() }
+    private var currentRoleRecord: GameRecord? {
+        guard let recordID = liveRecord.id else { return nil }
+        return vm.gameRecords.first { $0.id == recordID }
+    }
 
-    /// 管理者かどうか
+    private var canManage: Bool { isAdmin }
+
+    /// 管理者かどうか。購読ではなく、所属する記録の現在の管理者UIDを確認する。
     private var isAdmin: Bool {
-        guard let ownerUID else { return false }
-        if let previewAdminUID {
-            return previewAdminUID == ownerUID
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1",
+           let previewAdminUID {
+            return RecordPermissions.isOwner(verifiedUID: previewAdminUID, owner: ownerUID, memberIDs: liveRecord.memberIDs)
         }
-        guard let myUID else { return false }
-        return myUID == ownerUID
+        #endif
+        guard let currentRoleRecord else { return false }
+        return RecordPermissions.isOwner(verifiedUID: myUID, owner: currentRoleRecord.createdBy, memberIDs: currentRoleRecord.memberIDs)
+            && RecordPermissions.isOwner(verifiedUID: myUID, owner: ownerUID, memberIDs: liveRecord.memberIDs)
     }
 
 
     /// 画面の本体
     var body: some View {
         content
-            .sheet(isPresented: $showingSubscriptionPlan) {
-                NavigationStack { SubscriptionDraftView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingSubscriptionPlan = false } } } }
-            }
             .sheet(isPresented: $isShowingInviteSheet) {
                 NavigationStack {
                     InviteView(inviteCode: liveRecord.inviteCode)
@@ -93,7 +97,7 @@ struct GameRecordDetailView: View {
             .sheet(isPresented: $isShowingPlayerListSheet) {
                 if let id = liveRecord.id ?? record.id {
                     NavigationStack {
-                        PlayerListView(recordID: id, ownerUID: ownerUID)
+                        PlayerListView(recordID: id)
                     }
                 } else {
                     NavigationStack {
@@ -161,11 +165,11 @@ struct GameRecordDetailView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if isAdmin {
                     Button {
-                        if canManage { isShowingEditSheet = true } else { showingSubscriptionPlan = true }
+                        if canManage { isShowingEditSheet = true }
                     } label: {
                         Image(systemName: "pencil")
                     }
-                    .accessibilityLabel(canManage ? "編集" : "編集（管理者プラン）")
+                    .accessibilityLabel("編集")
                 }
                 AppMenuButton()
             }
@@ -583,8 +587,7 @@ private struct MemberManagementSheet: View {
 
     @AppStorage(LocalMemberBlockList.storageKey) private var blockData = Data()
 
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
-    private var canApprove: Bool { isAdmin && subscription.state(for: myUID).isPaid() }
+    private var canApprove: Bool { isAdmin }
     @State private var pendingApprove: PendingMember? = nil
     @State private var pendingRemove: Member? = nil
     @State private var isShowingApproveConfirm = false
@@ -634,7 +637,6 @@ private struct MemberManagementSheet: View {
 
             if isAdmin {
                 Section(header: Text("承認待ち")) {
-                    if !canApprove { SubscriptionPermissionNotice(ownerUID: ownerUID) }
                     if pendingMembersForDisplay.isEmpty {
                         Text("承認待ちの申請はありません。")
                             .font(.caption)

@@ -60,6 +60,8 @@ private final class GoogleAdConsentClient: AdConsentClient {
     }
 
     func startAds() async {
+        // アプリの年齢レーティングに合わせ、G（全年齢相当）に制限する。
+        MobileAds.shared.requestConfiguration.maxAdContentRating = GADMaxAdContentRating.general
         await MobileAds.shared.start()
     }
 }

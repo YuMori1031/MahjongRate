@@ -11,6 +11,7 @@ import SwiftUI
 struct AddGameRecordView: View {
     /// ストレージViewModel
     @ObservedObject private var vm = StorageViewModel.shared
+    @ObservedObject private var auth = AuthViewModel.shared
     /// 画面を閉じるための環境値
     @Environment(\.dismiss) private var dismiss
 
@@ -27,7 +28,8 @@ struct AddGameRecordView: View {
 
     /// 作成可能かどうか
     private var canCreate: Bool {
-        !isCreating && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasReachedRecordLimit
+        RecordPermissions.canCreate(verifiedUID: auth.verifiedRecordUID)
+            && !isCreating && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasReachedRecordLimit
     }
 
     /// 記録数の上限に達しているか
@@ -113,7 +115,7 @@ struct AddGameRecordView: View {
     /// 対局記録を作成して閉じる
     @MainActor
     private func createRecord() async {
-        guard !isCreating else { return }
+        guard !isCreating, RecordPermissions.canCreate(verifiedUID: auth.verifiedRecordUID) else { return }
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedTitle.isEmpty else {

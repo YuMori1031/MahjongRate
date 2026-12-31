@@ -33,6 +33,7 @@ final class AdmobController: ObservableObject {
     private let client: any AdConsentClient
     private var eligibleForAds = false
     private var eligibilityRevision = 0
+    private var adUID: String?
     private var didPrepare = false
     private var didStartAds = false
 
@@ -45,19 +46,42 @@ final class AdmobController: ObservableObject {
     var allowPersonalizedAds: Bool { client.allowsTracking }
 
     /// ビュー更新時にも最新のUMP状態を確認する。
-    var canLoadBanner: Bool { eligibleForAds && canShowAds && client.canRequestAds && !isPreparing }
+    var hasValidAdConsent: Bool { eligibleForAds && canShowAds && client.canRequestAds && !isPreparing }
+    var canLoadBanner: Bool { hasValidAdConsent && client.isActive }
+
+    /// 異なるアカウントでは前の同意リクエスト/バナーをそのまま使わない。
+    func setAdvertisingIdentity(_ uid: String?) {
+        guard adUID != uid else { return }
+        adUID = uid
+        didPrepare = false
+        setSubscriptionAdvertisingAllowed(false)
+    }
 
     /// 認証済みサーバーが無料と判定したアカウントだけ広告経路に入れる。
     func setSubscriptionAdvertisingAllowed(_ allowed: Bool) {
         guard eligibleForAds != allowed else { return }
         eligibleForAds = allowed
         eligibilityRevision &+= 1
-        if !allowed {
+        if allowed && didPrepare {
+            canShowAds = client.canRequestAds && client.isActive
+            privacyOptionsRequired = client.privacyOptionsRequired
+        } else if !allowed {
             canShowAds = false
             privacyOptionsRequired = false
             didPrepare = false
             bannerRevision &+= 1
         }
+    }
+
+    /// 同一ユーザーのフォアグラウンド再検証中は、広告を停止する。
+    /// UMPはアプリ起動時の同意情報を保持し、再検証の間に新規広告を要求しない。
+    func pauseForForegroundRefresh() {
+        guard eligibleForAds else { return }
+        eligibleForAds = false
+        eligibilityRevision &+= 1
+        canShowAds = false
+        privacyOptionsRequired = false
+        bannerRevision &+= 1
     }
 
     /// 起動時に一度同意情報を更新する。前回の有効な同意は消去しない。
@@ -106,13 +130,13 @@ final class AdmobController: ObservableObject {
     func dismissPrivacyOptionsError() { privacyOptionsError = false }
 
     private func refreshAdAvailability(revision: Int) async {
-        guard eligibleForAds, eligibilityRevision == revision, client.canRequestAds else {
+        guard eligibleForAds, eligibilityRevision == revision, client.canRequestAds, client.isActive else {
             canShowAds = false
             return
         }
         await client.requestTrackingIfNeeded()
         // ATT待機中などに状態が変わった場合も許可を再確認する。
-        guard eligibleForAds, eligibilityRevision == revision, client.canRequestAds else {
+        guard eligibleForAds, eligibilityRevision == revision, client.canRequestAds, client.isActive else {
             canShowAds = false
             return
         }
@@ -120,6 +144,6 @@ final class AdmobController: ObservableObject {
             didStartAds = true
             await client.startAds()
         }
-        canShowAds = eligibleForAds && eligibilityRevision == revision && client.canRequestAds
+        canShowAds = eligibleForAds && eligibilityRevision == revision && client.canRequestAds && client.isActive
     }
 }

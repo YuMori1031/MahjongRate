@@ -13,10 +13,14 @@ import FirebaseAuth
 struct PlayerPickerView: View {
     /// 対象の記録ID
     let recordID: String
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    @ObservedObject private var auth = AuthViewModel.shared
     @ObservedObject private var records = StorageViewModel.shared
-    private var ownerUID: String? { records.gameRecords.first { $0.id == recordID }?.createdBy }
-    private var canManage: Bool { SubscriptionPermissions.paidOwner(uid: Auth.auth().currentUser?.uid, owner: ownerUID, state: subscription.state(for: Auth.auth().currentUser?.uid)) }
+    private var currentRecord: GameRecord? { records.gameRecords.first { $0.id == recordID } }
+    private var ownerUID: String? { currentRecord?.createdBy }
+    private var memberIDs: [String] { currentRecord?.memberIDs ?? [] }
+    private var canManage: Bool {
+        RecordPermissions.isOwner(verifiedUID: auth.verifiedRecordUID, owner: ownerUID, memberIDs: memberIDs)
+    }
     /// 選択中のプレイヤーID
     @Binding var selectedIDs: [String]
 
@@ -73,7 +77,7 @@ struct PlayerPickerView: View {
         VStack(spacing: 0) {
             List {
                 Section(header: Text("新規プレイヤーを追加")) {
-                    if !canManage { SubscriptionPermissionNotice(ownerUID: ownerUID) }
+                    if !canManage { RecordPermissionNotice(ownerUID: ownerUID, memberIDs: memberIDs) }
                     HStack {
                         TextField("名前", text: $newPlayerName)
                             .textInputAutocapitalization(.never)

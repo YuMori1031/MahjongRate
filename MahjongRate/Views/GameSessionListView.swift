@@ -50,16 +50,19 @@ struct GameSessionListView: View {
     private let storage = FirestoreStorage()
 
     /// ログイン中のユーザーID
-    private var myUID: String? { Auth.auth().currentUser?.uid }
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
+    @ObservedObject private var auth = AuthViewModel.shared
+    private var myUID: String? { auth.verifiedRecordUID }
+    private var currentRecord: GameRecord? {
+        guard let recordID = record.id else { return nil }
+        return vm.gameRecords.first { $0.id == recordID }
+    }
     private var canDeleteSessions: Bool {
-        SubscriptionPermissions.paidOwner(uid: myUID, owner: record.createdBy, state: subscription.state(for: myUID))
+        RecordPermissions.isOwner(verifiedUID: myUID, owner: currentRecord?.createdBy, memberIDs: currentRecord?.memberIDs ?? [])
     }
 
-    /// 対局の追加や編集が可能かどうか
+    /// 参加中メンバーは対局結果を追加できる。編集・削除は管理者または作成者の規則に従う。
     private var canManageSessions: Bool {
-        guard let uid = myUID else { return false }
-        return record.memberIDs.contains(uid) || record.createdBy == uid
+        RecordPermissions.isMember(verifiedUID: myUID, memberIDs: currentRecord?.memberIDs ?? [])
     }
 
     /// 対局結果数の上限に達しているか
@@ -136,7 +139,7 @@ struct GameSessionListView: View {
         )) {
             Button("OK", role: .cancel) { sessionDeletionError = nil }
         } message: {
-            Text(sessionDeletionError ?? "通信状況と契約状態をご確認ください。")
+            Text(sessionDeletionError ?? "通信状況と管理者権限をご確認ください。")
         }
         .alert("上限に達しました", isPresented: $isShowingSessionLimitAlert) {
             Button("OK", role: .cancel) {}
@@ -180,7 +183,7 @@ struct GameSessionListView: View {
                 GameResultDetailView(
                     recordID: recordID,
                     resultID: resultID,
-                    initialTitle: session.title, ownerUID: record.createdBy
+                    initialTitle: session.title
                 )
             } else {
                 Text("ID が取得できませんでした。")
@@ -223,7 +226,7 @@ struct GameSessionListView: View {
                 pendingDeleteSession = session
                 isShowingDeleteConfirm = true
             } label: {
-                Label("削除（有料管理者）", systemImage: "trash")
+                Label("削除（管理者）", systemImage: "trash")
             }
             .tint(.red)
             .disabled(!canDeleteSessions)
@@ -316,7 +319,7 @@ struct GameSessionListView: View {
     @MainActor
     private func deleteSession(_ session: GameResult) async {
         guard canDeleteSessions else {
-            sessionDeletionError = "契約状態と管理者権限をご確認ください。"
+            sessionDeletionError = "記録の管理者権限をご確認ください。"
             return
         }
         guard !isDeletingSession else { return }

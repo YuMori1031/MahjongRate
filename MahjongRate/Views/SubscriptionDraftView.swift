@@ -9,7 +9,7 @@ import SwiftUI
 import FirebaseAuth
 import StoreKit
 
-/// 購読契約の表示とローカルfixture専用の購入画面。正式StoreKit商品・検証サーバー未設定。
+/// 広告非表示の購読契約の表示と購入画面。契約はサーバーで検証する。
 struct SubscriptionDraftView: View {
     @EnvironmentObject private var entitlement: SubscriptionEntitlementReader
     @EnvironmentObject private var purchaseService: StoreKitSubscriptionService
@@ -29,7 +29,7 @@ struct SubscriptionDraftView: View {
                 case .unknown: Text("契約状態を確認できません。再試行してください。").foregroundStyle(.secondary)
                 case .free: Text("無料プラン")
                 case .paid(let until):
-                    Text("有料プラン（サーバー確認済み）")
+                    Text("プレミアム・広告非表示（サーバー確認済み）")
                     Text("有効期限: \(until.formatted())")
                 }
                 Button("契約状態を再確認") {
@@ -44,7 +44,7 @@ struct SubscriptionDraftView: View {
                 if let message = purchaseService.message ?? message {
                     Text(message).foregroundStyle(.secondary)
                 }
-                Text("購読中のグループ管理者は管理操作が利用でき、購読中は広告が表示されません。無料プランでも所属グループの閲覧・自分の対局追加等が利用できます。")
+                Text("プレミアムの購読中は広告が表示されません。無料プランでも記録の作成・管理など、所属と役割に応じた同じ機能を利用できます。")
                     .font(.footnote)
             }
             if let request = purchaseService.externalRequest,
@@ -63,7 +63,7 @@ struct SubscriptionDraftView: View {
                     Button("キャンセル", role: .cancel) { purchaseService.dismissExternalRequest() }
                 }
             }
-            Section("管理者プラン") {
+            Section("プレミアム（広告非表示）") {
                 if StoreKitSubscriptionService.configured {
                     ForEach(purchaseService.products, id: \.id) { product in
                         Button {
@@ -122,7 +122,7 @@ struct SubscriptionDraftView: View {
                 Link("お問い合わせ", destination: ContentSafety.supportURL)
             }
         }
-        .navigationTitle("管理者プラン")
+        .navigationTitle("プレミアム")
         .task(id: auth.user?.uid) {
             clearTrialLabels()
             if StoreKitSubscriptionService.configured {

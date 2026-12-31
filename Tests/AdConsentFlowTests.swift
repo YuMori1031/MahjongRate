@@ -58,6 +58,7 @@ struct AdConsentFlowTests {
         do {
             let client = FakeConsentClient()
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             expect(!controller.canShowAds && !controller.canLoadBanner && client.starts == 0 && client.tracking == 0, "同意なしで初期化・広告表示・ATTを行わない")
         }
@@ -66,6 +67,7 @@ struct AdConsentFlowTests {
             client.afterForm = true
             client.privacyOptionsRequired = true
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             await controller.prepare()
             expect(controller.canLoadBanner && client.starts == 1 && client.updates == 1 && client.forms == 1, "同意後一度だけ起動および広告表示")
@@ -87,6 +89,7 @@ struct AdConsentFlowTests {
             client.canRequestAds = previousConsent
             client.updateFailure = true
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             expect(controller.canLoadBanner == previousConsent && client.starts == (previousConsent ? 1 : 0), "同意更新エラー: 前回同意=\(previousConsent)")
         }
@@ -95,6 +98,7 @@ struct AdConsentFlowTests {
             client.canRequestAds = previousConsent
             client.formFailure = true
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             expect(controller.canLoadBanner == previousConsent && client.starts == (previousConsent ? 1 : 0), "フォームエラー: 前回同意=\(previousConsent)")
         }
@@ -103,6 +107,7 @@ struct AdConsentFlowTests {
             client.canRequestAds = true
             client.afterTracking = false
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             expect(!controller.canLoadBanner && client.starts == 0, "ATT後にも同意を再確認")
         }
@@ -110,6 +115,7 @@ struct AdConsentFlowTests {
             let client = FakeConsentClient()
             client.isActive = false
             let controller = AdmobController(client: client)
+            controller.setSubscriptionAdvertisingAllowed(true) // verified free account
             await controller.prepare()
             expect(client.updates == 0, "非アクティブ時は開始しない")
             client.isActive = true

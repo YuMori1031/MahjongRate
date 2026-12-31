@@ -16,7 +16,6 @@ import {canonicalProfilePath, readProfileImage} from "./profileImage";
 import {mutateOwnProfileImage} from "./profileImageMutation";
 import {validAvatarID} from "./fixedAvatar";
 import {activeImageLease} from "../cleanup/profileImageLease";
-import {requirePaidOwnerEntitlement} from "../cleanup/subscriptionEntitlement";
 import {requestReviewRecordIdentity, requireAccountDomain,
   requireRecordDomain, requireRecordRoster} from "../cleanup/reviewBoundary";
 
@@ -86,8 +85,7 @@ export const createGameRecord = onCall(options, async (req) => {
           activeRecord(current.data()) ? "exists" : "locked";
       }
       if (marker.exists) return "locked";
-      // 同じ作成要求の応答再取得は無料でも可能。新規作成のみ購読を確認。
-      await requirePaidOwnerEntitlement(tx, uid, qa ? "review" : "ordinary");
+      // 購読の有無は作成・管理権限に影響しない。
       // 旧データも含め、同じ招待コードを新規発行しない。
       const codeRef = db.collection(qa ? "reviewQAInviteCodeReservations" :
         "inviteCodeReservations").doc(code);

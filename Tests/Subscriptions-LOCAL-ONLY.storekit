@@ -20,8 +20,8 @@
       "id": "D62E0D76-7686-4014-9D6A-5EA596C64A8C",
       "localizations": [
         {
-          "description": "雀レート管理者プラン",
-          "displayName": "管理者プラン",
+          "description": "雀レート プレミアム（広告非表示）",
+          "displayName": "プレミアム",
           "locale": "ja"
         }
       ],
@@ -61,7 +61,7 @@
           ],
           "localizations": [
             {
-              "description": "雀レートの管理者機能・広告なし",
+              "description": "購読中は広告非表示",
               "displayName": "月額",
               "locale": "ja"
             }
@@ -107,7 +107,7 @@
           ],
           "localizations": [
             {
-              "description": "雀レートの管理者機能・広告なし",
+              "description": "購読中は広告非表示",
               "displayName": "年額",
               "locale": "ja"
             }

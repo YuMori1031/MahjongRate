@@ -7,7 +7,6 @@
 
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";
-import {requirePaidOwnerEntitlement} from "./subscriptionEntitlement";
 import {requireAccountDomain, requireRecordRoster}
   from "./reviewBoundary";
 
@@ -77,11 +76,7 @@ export async function manageRecordMember(
     if (targetUID === uid) {
       throw new HttpsError("invalid-argument", "自分には操作できません。");
     }
-    // 安全のため拒否・強制退会は失効した管理者にも許可する。
-    // 新規メンバーの承認だけは最新の有料状態を同じtransactionで確認。
-    if (action === "approve") {
-      await requirePaidOwnerEntitlement(tx, uid, qa ? "review" : "ordinary");
-    }
+    // 承認・拒否・強制退会は購読に関係なく確認済み管理者が行う。
     if (action === "remove") {
       if (members.includes(targetUID)) {
         tx.update(ref, {

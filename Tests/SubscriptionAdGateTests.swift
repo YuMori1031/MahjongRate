@@ -56,6 +56,23 @@ import Foundation
         raceClient.resumeUpdate()
         await preparing.value
         precondition(raceClient.formCalls == 0 && raceClient.attCalls == 0 && raceClient.sdkCalls == 0 && !race.canLoadBanner)
-        print("PASS 6 subscription advertising gate scenarios")
+        let resumeClient = Fixture(), resume = AdmobController(client: resumeClient)
+        resume.setAdvertisingIdentity("A")
+        resume.setSubscriptionAdvertisingAllowed(true)
+        await resume.prepare()
+        let prior = resume.bannerRevision
+        resume.pauseForForegroundRefresh()
+        precondition(!resume.canLoadBanner && resume.bannerRevision == prior + 1)
+        resume.setSubscriptionAdvertisingAllowed(true) // confirmed same free UID
+        await resume.prepare()
+        precondition(resume.canLoadBanner && resumeClient.updateCalls == 1 && resumeClient.sdkCalls == 1)
+        resume.setAdvertisingIdentity("B")
+        precondition(!resume.canLoadBanner)
+        resume.setSubscriptionAdvertisingAllowed(true)
+        await resume.prepare()
+        precondition(resume.canLoadBanner && resumeClient.updateCalls == 2)
+        resume.setSubscriptionAdvertisingAllowed(false)
+        precondition(!resume.canLoadBanner)
+        print("PASS subscription ad gate + same-free resume, identity and paid cache invalidation")
     }
 }

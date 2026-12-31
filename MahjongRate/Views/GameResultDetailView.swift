@@ -17,15 +17,20 @@ struct GameResultDetailView: View {
     let resultID: String
     /// 初期表示用の対局タイトル
     let initialTitle: String
-    var ownerUID: String? = nil
-    @EnvironmentObject private var subscription: SubscriptionEntitlementReader
-    private var myUID: String? { Auth.auth().currentUser?.uid }
-    private var paidOwner: Bool { SubscriptionPermissions.paidOwner(uid: myUID, owner: ownerUID, state: subscription.state(for: myUID)) }
+    @ObservedObject private var auth = AuthViewModel.shared
+    @ObservedObject private var records = StorageViewModel.shared
+    private var myUID: String? { auth.verifiedRecordUID }
+    private var currentRecord: GameRecord? { records.gameRecords.first { $0.id == recordID } }
+    private var ownerUID: String? { currentRecord?.createdBy }
+    private var memberIDs: [String] { currentRecord?.memberIDs ?? [] }
+    private var isRecordOwner: Bool {
+        RecordPermissions.isOwner(verifiedUID: myUID, owner: ownerUID, memberIDs: memberIDs)
+    }
     private var canEditResult: Bool {
-        liveResult != nil && SubscriptionPermissions.editResult(uid: myUID, owner: ownerUID, resultAuthor: liveResult?.createdBy, state: subscription.state(for: myUID))
+        liveResult != nil && RecordPermissions.editResult(verifiedUID: myUID, owner: ownerUID, memberIDs: memberIDs, resultAuthor: liveResult?.createdBy)
     }
     private func canEditRound(_ round: GameRound) -> Bool {
-        SubscriptionPermissions.editRound(uid: myUID, owner: ownerUID, resultAuthor: liveResult?.createdBy, roundAuthor: round.createdBy, state: subscription.state(for: myUID))
+        liveResult != nil && RecordPermissions.editRound(verifiedUID: myUID, owner: ownerUID, memberIDs: memberIDs, resultAuthor: liveResult?.createdBy, roundAuthor: round.createdBy)
     }
 
     /// Firestore の読み書きを行う窓口
@@ -385,7 +390,7 @@ struct GameResultDetailView: View {
             }
 
             Spacer(minLength: 0)
-            if !canEditResult { SubscriptionPermissionNotice(ownerUID: ownerUID) }
+            if !canEditResult { RecordPermissionNotice(ownerUID: ownerUID, memberIDs: memberIDs) }
 
         }
     }
@@ -410,10 +415,10 @@ struct GameResultDetailView: View {
                 .disabled(!canEditRound(rd.round))
                 .contextMenu {
                     Button(role: .destructive) {
-                        if paidOwner { Task { await deleteRound(rd.round) } }
+                        if isRecordOwner { Task { await deleteRound(rd.round) } }
                     } label: {
-                        Label("削除（有料管理者）", systemImage: "trash")
-                    }.disabled(!paidOwner)
+                        Label("削除（管理者）", systemImage: "trash")
+                    }.disabled(!isRecordOwner)
                 }
 
                 Spacer()
@@ -717,7 +722,7 @@ struct GameResultDetailView: View {
     /// 局を削除し番号を詰める
     @MainActor
     private func deleteRound(_ round: GameRound) async {
-        guard let rid = round.id, !isDeletingRound else { return }
+        guard isRecordOwner, let rid = round.id, !isDeletingRound else { return }
         isDeletingRound = true
         defer { isDeletingRound = false }
         do {

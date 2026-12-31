@@ -14,7 +14,7 @@ const {initializeApp,deleteApp}=require('firebase-admin/app');const {getFirestor
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
 const {doc,updateDoc,getDocFromServer}=require('firebase/firestore');
 const {issueTokenCore,syncCore,reconcileCore}=require('../lib/subscriptions/entitlements');
-const {requirePaidOwnerEntitlement}=require('../lib/cleanup/subscriptionEntitlement');
+const {requireVerifiedAdFreeEntitlement}=require('../lib/cleanup/subscriptionEntitlement');
 const p=process.env.GCLOUD_PROJECT,app=initializeApp({projectId:p}),db=getFirestore(app);
 const ids=Array.from({length:5},()=>`extra-${randomUUID()}`),[active,grace,member,ra,rb]=ids;
 const recordA='extra-record-'+randomUUID(),recordG='extra-record-'+randomUUID();
@@ -23,7 +23,7 @@ const ref=p=>{const d=db.doc(p);refs.push(d);return d;};
 const pass=s=>console.log('PASS',++n,s);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const ent=uid=>db.doc('subscriptionEntitlements/'+uid);
-const paid=uid=>db.runTransaction(tx=>requirePaidOwnerEntitlement(tx,uid));
+const paid=uid=>db.runTransaction(tx=>requireVerifiedAdFreeEntitlement(tx,uid));
 (async()=>{
  env=await initializeTestEnvironment({projectId:p,firestore:{host:'127.0.0.1',port:18080,rules:fs.readFileSync('../firestore.rules','utf8')}});
  for(const uid of ids) await ref('members/'+uid).set({name:'synthetic'});
@@ -33,12 +33,12 @@ const paid=uid=>db.runTransaction(tx=>requirePaidOwnerEntitlement(tx,uid));
   await ref('gameRecords/'+r).set({reviewQA:false,title:'Synthetic record',createdBy:uid,memberIDs:[uid,member],updatedAt:Timestamp.now()});
  }
  const a=env.authenticatedContext(active,{email_verified:true}).firestore(),g=env.authenticatedContext(grace,{email_verified:true}).firestore(),m=env.authenticatedContext(member,{email_verified:true}).firestore();
- await Promise.all([paid(active),paid(grace)]);pass('actual server transaction allows active and grace before expiry');
- await Promise.all([assertSucceeds(updateDoc(doc(a,'gameRecords/'+recordA),{title:'Active paid'})),assertSucceeds(updateDoc(doc(g,'gameRecords/'+recordG),{title:'Grace paid'}))]);pass('actual Rules allow paid owner operations active and grace before expiry');
+ await Promise.all([paid(active),paid(grace)]);pass('server ad-free validation allows active and grace before expiry');
+ await Promise.all([assertSucceeds(updateDoc(doc(a,'gameRecords/'+recordA),{title:'Active paid'})),assertSucceeds(updateDoc(doc(g,'gameRecords/'+recordG),{title:'Grace paid'}))]);pass('actual Rules allow owner operations before expiry');
  assert(Date.now()<expires,'fixture accidentally expired before pre-expiry checks');
  await sleep(Math.max(0,expires-Date.now()+300));
- await Promise.all([assert.rejects(paid(active)),assert.rejects(paid(grace))]);pass('same persisted active/grace grants denied by real server clock after expiry');
- await Promise.all([assertFails(updateDoc(doc(a,'gameRecords/'+recordA),{title:'Expired forbidden'})),assertFails(updateDoc(doc(g,'gameRecords/'+recordG),{title:'Expired grace forbidden'}))]);pass('same documents denied by actual Rules request.time after expiry without status rewrite');
+ await Promise.all([assert.rejects(paid(active)),assert.rejects(paid(grace))]);pass('same persisted active/grace ad-free grants denied by clock after expiry');
+ await Promise.all([assertSucceeds(updateDoc(doc(a,'gameRecords/'+recordA),{title:'Expired owner'})),assertSucceeds(updateDoc(doc(g,'gameRecords/'+recordG),{title:'Expired grace owner'})),assertFails(updateDoc(doc(m,'gameRecords/'+recordA),{title:'Nonowner forbidden'}))]);pass('expired owners retain management while nonowner remains denied');
  assert.equal((await ent(active).get()).get('status'),'active');assert.equal((await ent(grace).get()).get('status'),'grace');pass('expiry is enforced without cleanup/rewriting stale server docs');
  await Promise.all([assertSucceeds(getDocFromServer(doc(m,'gameRecords/'+recordA))),assertSucceeds(getDocFromServer(doc(m,'gameRecords/'+recordG))),assertSucceeds(getDocFromServer(doc(a,'gameRecords/'+recordA)))]);pass('free member and expired owner history reads remain available');
  const ta=await issueTokenCore(ra),tb=await issueTokenCore(rb);assert.notEqual(ta,tb);

@@ -9,7 +9,7 @@
 // No Apple verification, StoreKit, real service, or production receipt ingestion.
 const assert = require("node:assert/strict");
 const {Timestamp} = require("firebase-admin/firestore");
-const {hasPaidOwnerEntitlement, requirePaidOwnerEntitlement} =
+const {hasVerifiedAdFreeEntitlement, requireVerifiedAdFreeEntitlement} =
   require("../lib/cleanup/subscriptionEntitlement");
 const now = new Timestamp(1700000000, 500000000);
 const uid = "synthetic-owner";
@@ -23,7 +23,7 @@ function check(label, result) {
   console.log(`PASS ${++passed} ${label}`);
 }
 function valid(row, actor=uid, time=now) {
-  return hasPaidOwnerEntitlement(row, actor, time);
+  return hasVerifiedAdFreeEntitlement(row, actor, time);
 }
 check("active exact schema", valid(good));
 check("grace before expiry", valid({...good,status:"grace"}));
@@ -66,7 +66,7 @@ async function demoWire() {
   const ent=db.collection("subscriptionEntitlements").doc(owner);
   const sentinel=db.collection("subscriptionTestFixture").doc(owner);
   const run=()=>db.runTransaction(async tx=>{
-    await requirePaidOwnerEntitlement(tx,owner);
+    await requireVerifiedAdFreeEntitlement(tx,owner);
     tx.set(sentinel,{ok:true});
   });
   const rejected=async(label)=>{
@@ -80,9 +80,9 @@ async function demoWire() {
     const fixture={schemaVersion:1,uid:owner,status:"active",
       verifiedAt:realNow,validUntil:future};
     await ent.set(fixture);await run();
-    check("admin fixture permits paid transaction",(await sentinel.get()).exists);
+    check("verified fixture permits ad-free fixture transaction",(await sentinel.get()).exists);
     await sentinel.delete();await ent.set({...fixture,status:"grace"});await run();
-    check("admin grace fixture permits paid transaction",(await sentinel.get()).exists);
+    check("grace fixture permits ad-free fixture transaction",(await sentinel.get()).exists);
     await sentinel.delete();await ent.set({...fixture,status:"revoked"});
     await rejected("revoked fixture prevents write");
     await ent.set({...fixture,validUntil:new Timestamp(realNow.seconds-1,0)});
