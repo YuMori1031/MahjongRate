@@ -27,7 +27,7 @@ struct MenuView: View {
     @Environment(\.openURL) private var openURL
 
     /// プライバシーポリシーのURL
-    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/v2/")
+    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/v3/")
 
     /// 現在の画面を保ったまま、標準のメニューシートで設定を開く。
     var body: some View {

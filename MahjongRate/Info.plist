@@ -212,5 +212,7 @@
 			<string>3qcr597p9d.skadnetwork</string>
 		</dict>
 	</array>
+	<key>SubscriptionServerPurchaseEnabled</key>
+	<true/>
 </dict>
 </plist>

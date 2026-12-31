@@ -116,8 +116,9 @@ struct SubscriptionDraftView: View {
                     .font(.footnote)
             }
             Section {
-                Link("プライバシーポリシー", destination: URL(string: "https://www.yumori.dev/privacy/mahjongrate/v2/")!)
+                Link("プライバシーポリシー", destination: URL(string: "https://www.yumori.dev/privacy/mahjongrate/v3/")!)
                 Link("利用規約（Apple標準EULA）", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
+                Link("販売条件・特定商取引法に基づく表記", destination: URL(string: "https://www.yumori.dev/terms/mahjongrate/")!)
                 Link("お問い合わせ", destination: ContentSafety.supportURL)
             }
         }

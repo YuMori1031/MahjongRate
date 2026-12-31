@@ -21,7 +21,7 @@ struct LoginView: View {
     /// 利用規約の表示状態
     @State private var showingTerms = false
     /// プライバシーポリシーのURL
-    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/v2/")
+    private let privacyPolicyURL = URL(string: "https://www.yumori.dev/privacy/mahjongrate/v3/")
 
     /// エラーメッセージ
     @State private var alertMessage: String? = nil

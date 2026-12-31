@@ -56,6 +56,8 @@ struct TermsView: View {
                 .foregroundColor(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
+            Link("販売条件・特定商取引法に基づく表記", destination: URL(string: "https://www.yumori.dev/terms/mahjongrate/")!)
+                .padding([.horizontal, .bottom], 16)
         }
         .navigationTitle("利用規約")
         .navigationBarTitleDisplayMode(.inline)
