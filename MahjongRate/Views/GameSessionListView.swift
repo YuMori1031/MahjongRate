@@ -82,7 +82,7 @@ struct GameSessionListView: View {
         sessionList
         .searchable(text: $searchText, isPresented: $isSearchPresented,
                     placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "タイトル・日付・プレイヤーで検索")
+                    prompt: "検索")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !currentResults.isEmpty {

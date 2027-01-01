@@ -300,7 +300,7 @@
 				CODE_SIGN_ENTITLEMENTS = MahjongRate/MahjongRate.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) GoogleService-Info-Prod.plist";
-				CURRENT_PROJECT_VERSION = 2.0.0.1;
+				CURRENT_PROJECT_VERSION = 2.0.0.4;
 				DEVELOPMENT_TEAM = PHRCK7J5L6;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -343,7 +343,7 @@
 				CODE_SIGN_ENTITLEMENTS = MahjongRate/MahjongRate.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) GoogleService-Info-Test.plist";
-				CURRENT_PROJECT_VERSION = 2.0.0.1;
+				CURRENT_PROJECT_VERSION = 2.0.0.4;
 				DEVELOPMENT_TEAM = PHRCK7J5L6;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;

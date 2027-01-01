@@ -41,12 +41,42 @@ final class SubscriptionEntitlementReader: ObservableObject {
         return pending.unresolved[pendingKey(uid)] != nil
     }
 
-    func markVerificationPending(uid: String, purchaseProductID: String? = nil) {
-        guard Auth.auth().currentUser?.uid == uid else { return }
+    func unresolvedPurchase(for uid: String?) -> SubscriptionPurchaseIntent? {
+        guard let uid, Auth.auth().currentUser?.uid == uid else { return nil }
+        return pending.unresolved[pendingKey(uid)]
+    }
+
+    func retryablePurchase(uid: String, productID: String) -> SubscriptionPurchaseIntent? {
+        guard Auth.auth().currentUser?.uid == uid else { return nil }
+        return pending.retryablePurchase(pendingKey(uid), productID: productID)
+    }
+
+    @discardableResult
+    func markVerificationPending(uid: String, purchaseProductID: String? = nil) -> SubscriptionPurchaseIntent? {
+        guard Auth.auth().currentUser?.uid == uid else { return nil }
+        let key = pendingKey(uid)
         let intent = purchaseProductID.map { SubscriptionPurchaseIntent(productID: $0, startedAt: Date()) }
-        pending.mark(pendingKey(uid), purchase: intent)
+        // Never replace a prior unresolved purchase, even if another task raced this operation.
+        if intent != nil && pending.unresolved[key] != nil { return nil }
+        pending.mark(key, purchase: intent)
         if intent != nil { persistPending() }
         if observedUID == uid && !state.isPaid() { state = .unknown }
+        return intent
+    }
+
+    func noteAwaitingApproval(uid: String, expected: SubscriptionPurchaseIntent) {
+        guard Auth.auth().currentUser?.uid == uid else { return }
+        if pending.noteAwaitingApproval(pendingKey(uid), expected: expected) { persistPending() }
+    }
+
+    func completeDirectForeignPurchase(uid: String, expected: SubscriptionPurchaseIntent,
+                                       verifiedSupportedProduct: Bool, ownership: SubscriptionTransactionOwnership,
+                                       keepVerifying: Bool = false) -> Bool {
+        guard Auth.auth().currentUser?.uid == uid else { return false }
+        let completed = pending.completeDirectForeignPurchase(pendingKey(uid), expected: expected,
+            verifiedSupportedProduct: verifiedSupportedProduct, ownership: ownership, keepVerifying: keepVerifying)
+        if completed { persistPending() }
+        return completed
     }
 
     func completeVerification(uid: String, definitivePurchaseResult: Bool = true, keepVerifying: Bool = false) {

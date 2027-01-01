@@ -127,6 +127,51 @@ import Foundation
               "foreign scan cannot resolve unrelated ambiguous local purchase")
         check(SubscriptionRefreshPolicy.resolved(paid, pending: afterForeignScan.isPending("B")) == paid,
               "foreign scan cannot override genuine own paid entitlement")
+        // A direct, positively verified foreign result is terminal only for the exact
+        // explicit purchase attempt. The scan behavior above stays deliberately fail closed.
+        let original = SubscriptionPurchaseIntent(productID: "monthly", startedAt: now)
+        let later = SubscriptionPurchaseIntent(productID: "monthly", startedAt: now.addingTimeInterval(1))
+        var direct = SubscriptionPendingState()
+        direct.mark("A", purchase: original)
+        direct.mark("B", purchase: original)
+        check(!direct.completeDirectForeignPurchase("A", expected: later, verifiedSupportedProduct: true, ownership: .foreign), "different saved intent cannot resolve")
+        check(!direct.completeDirectForeignPurchase("C", expected: original, verifiedSupportedProduct: true, ownership: .foreign), "different UID cannot resolve")
+        check(!direct.completeDirectForeignPurchase("A", expected: original, verifiedSupportedProduct: false, ownership: .foreign), "unverified or unsupported product cannot resolve")
+        check(!direct.completeDirectForeignPurchase("A", expected: original, verifiedSupportedProduct: true, ownership: .unbound), "nil token cannot resolve")
+        check(!direct.completeDirectForeignPurchase("A", expected: original, verifiedSupportedProduct: true, ownership: .current), "own result must be server verified, not locally resolved")
+        check(direct.completeDirectForeignPurchase("A", expected: original, verifiedSupportedProduct: true, ownership: .foreign), "direct explicit foreign result resolves exact intent")
+        check(!direct.isPending("A") && direct.isPending("B"), "foreign completion isolates UID")
+        check(SubscriptionRefreshPolicy.resolved(.free, pending: direct.isPending("A")) == .free, "new verified server free response restores free after direct rejection")
+        check(SubscriptionRefreshPolicy.resolved(.unknown, pending: direct.isPending("A")) == .unknown, "foreign result never grants free on missing server verification")
+        check(SubscriptionRefreshPolicy.resolved(paid, pending: direct.isPending("A")) == paid, "direct rejection cannot revoke genuine paid state")
+        var concurrent = SubscriptionPendingState()
+        concurrent.mark("A", purchase: original)
+        check(concurrent.completeDirectForeignPurchase("A", expected: original, verifiedSupportedProduct: true, ownership: .foreign, keepVerifying: true), "direct rejection resolves persistent intent while scan continues")
+        check(concurrent.unresolved["A"] == nil && concurrent.isPending("A"), "in-flight verification keeps ads suppressed")
+        concurrent.complete("A", definitivePurchase: false)
+        check(!concurrent.isPending("A"), "finished scan clears transient verification")
+
+        // Legacy v1 intent JSON has no approval field. Decode without erasing it.
+        struct OldIntent: Codable { let productID: String; let startedAt: Date }
+        let oldEncoded = try JSONEncoder().encode(["A": OldIntent(productID: "monthly", startedAt: now)])
+        var retry = SubscriptionPendingState(unresolved: try JSONDecoder().decode([String: SubscriptionPurchaseIntent].self, from: oldEncoded))
+        check(retry.retryablePurchase("A", productID: "monthly") == original, "legacy unresolved intent can be explicitly retried for same product")
+        check(retry.retryablePurchase("A", productID: "yearly") == nil && retry.retryablePurchase("B", productID: "monthly") == nil, "retry rejects wrong product or UID")
+        retry.complete("A", definitivePurchase: false)
+        check(retry.unresolved["A"] == original, "retry cancellation preserves original intent")
+        check(retry.noteAwaitingApproval("A", expected: original), "direct pending marks approval wait")
+        let pendingApproval = retry.unresolved["A"]!
+        check(pendingApproval.startedAt == now && pendingApproval.productID == "monthly" && pendingApproval.awaitingApproval == true, "approval wait preserves original intent identity")
+        check(retry.retryablePurchase("A", productID: "monthly") == nil, "known approval pending cannot retry Apple purchase")
+        check(!retry.completeDirectForeignPurchase("A", expected: pendingApproval, verifiedSupportedProduct: true, ownership: .foreign), "known approval waiting cannot be cleared with foreign receipt")
+        let approvalEncoded = try JSONEncoder().encode(retry.unresolved)
+        retry = SubscriptionPendingState(unresolved: try JSONDecoder().decode([String: SubscriptionPurchaseIntent].self, from: approvalEncoded))
+        check(retry.retryablePurchase("A", productID: "monthly") == nil && retry.isPending("A"), "approval wait survives app restart")
+        check(!retry.matchesPurchase("A", productID: "yearly", purchaseDate: now.addingTimeInterval(1)) &&
+              !retry.matchesPurchase("A", productID: "monthly", purchaseDate: now.addingTimeInterval(-1)), "latest different product or older receipt cannot resolve original")
+        check(retry.matchesPurchase("A", productID: "monthly", purchaseDate: now.addingTimeInterval(1)), "latest matching own receipt can go through server verification")
+        retry.complete("A", definitivePurchase: true)
+        check(!retry.isPending("A"), "server-verified matching own receipt clears approval pending")
         print("TOTAL \(n)")
     }
 }

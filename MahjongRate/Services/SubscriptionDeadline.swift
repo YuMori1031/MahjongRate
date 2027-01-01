@@ -116,6 +116,8 @@ enum SubscriptionRefreshPolicy {
 struct SubscriptionPurchaseIntent: Codable, Equatable {
     let productID: String
     let startedAt: Date
+    // Optional for backwards compatibility: old saved intents carry no approval evidence.
+    var awaitingApproval: Bool? = nil
 }
 
 struct SubscriptionPendingState {
@@ -129,6 +131,35 @@ struct SubscriptionPendingState {
     mutating func mark(_ key: String, purchase: SubscriptionPurchaseIntent? = nil) {
         verifying.insert(key)
         if let purchase { unresolved[key] = purchase }
+    }
+
+    /// Only an explicit user retry of the same product may reuse an ambiguous intent.
+    /// A known Apple approval-pending result must wait rather than start a new purchase.
+    func retryablePurchase(_ key: String, productID: String) -> SubscriptionPurchaseIntent? {
+        guard let intent = unresolved[key], intent.productID == productID, intent.awaitingApproval != true else { return nil }
+        return intent
+    }
+
+    @discardableResult
+    mutating func noteAwaitingApproval(_ key: String, expected: SubscriptionPurchaseIntent) -> Bool {
+        guard unresolved[key] == expected else { return false }
+        var updated = expected
+        updated.awaitingApproval = true
+        unresolved[key] = updated
+        return true
+    }
+
+    /// Called only for a direct Product.purchase success, never for a scan or update.
+    /// Verify the exact saved intent, current account and positive foreign ownership evidence.
+    @discardableResult
+    mutating func completeDirectForeignPurchase(_ key: String, expected: SubscriptionPurchaseIntent,
+                                                verifiedSupportedProduct: Bool,
+                                                ownership: SubscriptionTransactionOwnership,
+                                                keepVerifying: Bool = false) -> Bool {
+        guard verifiedSupportedProduct, ownership == .foreign, expected.awaitingApproval != true,
+              unresolved[key] == expected else { return false }
+        complete(key, definitivePurchase: true, keepVerifying: keepVerifying)
+        return true
     }
 
     func matchesPurchase(_ key: String, productID: String, purchaseDate: Date) -> Bool {

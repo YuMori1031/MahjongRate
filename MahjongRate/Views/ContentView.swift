@@ -78,7 +78,7 @@ struct ContentView: View {
         recordListView
             .searchable(text: $searchText, isPresented: $isSearchPresented,
                         placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "タイトル・説明・日付で検索")
+                        prompt: "検索")
             .onChange(of: isSearchPresented) { _, _ in onAdvertisingInteraction() }
             .onChange(of: searchText) { _, _ in onAdvertisingInteraction() }
             .onAppear { isRecordListVisible = true }
@@ -92,7 +92,7 @@ struct ContentView: View {
             .onChange(of: path.isEmpty) { _, empty in
                 if !empty { suppressAdsAfterExit = false }
             }
-            .simultaneousGesture(TapGesture().onEnded { onAdvertisingInteraction() })
+            // 行の標準NavigationLinkを妨げないよう、スクロール操作のみ監視する。
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in onAdvertisingInteraction() })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // ネイティブの実広告が表示された時だけバナーを外す。失敗時はバナーへ。
@@ -187,7 +187,7 @@ struct ContentView: View {
             } description: {
                 Text("通信環境を確認してください。")
             } actions: {
-                Button("再試行") { vm.startMyGameRecords() }
+                Button("再試行") { onAdvertisingInteraction(); vm.startMyGameRecords() }
             }
         } else if vm.gameRecords.isEmpty, case .unreadable(let count) = vm.recordsState {
             ContentUnavailableView {
@@ -245,7 +245,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(count)件の記録を読み込めませんでした。")
                 .font(.subheadline)
-            Button("再試行") { vm.startMyGameRecords() }
+            Button("再試行") { onAdvertisingInteraction(); vm.startMyGameRecords() }
                 .buttonStyle(.bordered)
         }
     }
@@ -257,6 +257,7 @@ struct ContentView: View {
         }
         .swipeActions(edge: .trailing) {
             Button {
+                onAdvertisingInteraction()
                 gameRecordToDeleteID = record.id
                 showingDeleteAlert = true
             } label: {
@@ -341,6 +342,7 @@ struct ContentView: View {
     private var addRecordMenu: some View {
         Menu {
             Button("新しく記録を作成") {
+                onAdvertisingInteraction()
                 guard RecordPermissions.canCreate(verifiedUID: currentUserID) else { return }
                 if vm.gameRecords.count >= 50 {
                     showingRecordLimitAlert = true
@@ -350,6 +352,7 @@ struct ContentView: View {
             }
             .disabled(!RecordPermissions.canCreate(verifiedUID: currentUserID))
             Button("招待コードで参加") {
+                onAdvertisingInteraction()
                 guard RecordPermissions.canCreate(verifiedUID: currentUserID) else { return }
                 showingJoinGameView = true
             }

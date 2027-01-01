@@ -21,6 +21,14 @@ struct SubscriptionDraftView: View {
     @State private var trialLabels: [String: String] = [:]
     @State private var trialUID: String?
     @State private var trialGeneration = UUID()
+    @State private var showRetryConfirmation = false
+    @State private var pendingRetryTarget: PendingRetryTarget?
+
+    private struct PendingRetryTarget {
+        let product: Product
+        let uid: String
+        let intent: SubscriptionPurchaseIntent
+    }
 
     var body: some View {
         List {
@@ -43,6 +51,28 @@ struct SubscriptionDraftView: View {
                 }.disabled(purchaseService.isBusy)
                 if let message = purchaseService.message ?? message {
                     Text(message).foregroundStyle(.secondary)
+                }
+                if StoreKitSubscriptionService.configured,
+                   let uid = auth.user?.uid, let intent = entitlement.unresolvedPurchase(for: uid) {
+                    if intent.awaitingApproval == true {
+                        Text("Appleで購入の承認を待っています。承認後に契約状態を再確認してください。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("前の購入を確認中です。購入時のApple Accountと雀レートアカウントを確認し、契約状態を再確認または購入を復元してください。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if let product = purchaseService.products.first(where: { $0.id == intent.productID }),
+                           let renewal = renewalLabel(product) {
+                            Button {
+                                pendingRetryTarget = PendingRetryTarget(product: product, uid: uid, intent: intent)
+                                showRetryConfirmation = true
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text("同じ商品の購入確認を再試行")
+                                    Text("\(product.displayName)、\(renewal)").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }.disabled(purchaseService.isBusy)
+                        }
+                    }
                 }
                 Text("プレミアムの購読中は広告が表示されません。無料プランでも記録の作成・管理など、所属と役割に応じた同じ機能を利用できます。")
                     .font(.footnote)
@@ -84,7 +114,8 @@ struct SubscriptionDraftView: View {
                                     Text("料金・更新期間を確認できません").foregroundStyle(.secondary)
                                 }
                             }
-                        }.disabled(purchaseService.isBusy || renewalLabel(product) == nil)
+                        }.disabled(purchaseService.isBusy || renewalLabel(product) == nil ||
+                                    entitlement.hasUnresolvedPurchase(for: auth.user?.uid))
                     }
                     if purchaseService.products.isEmpty { Text("購入可能な商品を取得できませんでした。") }
                     Button("購入を復元") {
@@ -123,6 +154,19 @@ struct SubscriptionDraftView: View {
             }
         }
         .navigationTitle("プレミアム")
+        .alert("同じ商品の購入を再試行しますか？", isPresented: $showRetryConfirmation, presenting: pendingRetryTarget) { target in
+            Button("Appleの購入画面を開く") {
+                Task {
+                    clearTrialLabels()
+                    await purchaseService.retryPendingPurchase(target.product, expectedUID: target.uid, expected: target.intent,
+                                                              entitlement: entitlement)
+                    await refreshTrialLabels()
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: { target in
+            Text("\(target.product.displayName) のApple購入確認画面が再度開きます。購入が成立すると料金が発生する場合があります。前の購入がAppleで承認待ちの場合は、再試行せず承認をお待ちください。購入時と同じアカウントをご確認ください。")
+        }
         .task(id: auth.user?.uid) {
             clearTrialLabels()
             if StoreKitSubscriptionService.configured {

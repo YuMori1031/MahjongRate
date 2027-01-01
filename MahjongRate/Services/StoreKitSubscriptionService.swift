@@ -137,8 +137,22 @@ final class StoreKitSubscriptionService: ObservableObject {
     }
 
     func purchase(_ product: Product, entitlement: SubscriptionEntitlementReader) async {
+        await performPurchase(product, entitlement: entitlement, retry: nil)
+    }
+
+    /// Explicit confirmation in the subscription screen only. Retain the previous intent's
+    /// product and creation time; no background task or external request may retry a purchase.
+    func retryPendingPurchase(_ product: Product, expectedUID: String, expected: SubscriptionPurchaseIntent,
+                              entitlement: SubscriptionEntitlementReader) async {
+        guard Auth.auth().currentUser?.uid == expectedUID,
+              entitlement.retryablePurchase(uid: expectedUID, productID: product.id) == expected else { return }
+        await performPurchase(product, entitlement: entitlement, retry: (expectedUID, expected))
+    }
+
+    private func performPurchase(_ product: Product, entitlement: SubscriptionEntitlementReader,
+                                 retry: (uid: String, intent: SubscriptionPurchaseIntent)?) async {
         guard !isBusy else { return }
-        guard !entitlement.hasUnresolvedPurchase(for: Auth.auth().currentUser?.uid) else {
+        if retry == nil && entitlement.hasUnresolvedPurchase(for: Auth.auth().currentUser?.uid) {
             message = "購入を確認中です。契約状態を再確認してください。"; return
         }
         let operationUID = Auth.auth().currentUser?.uid
@@ -148,22 +162,55 @@ final class StoreKitSubscriptionService: ObservableObject {
             guard Self.productIDs.contains(product.id), product.type == .autoRenewable else { throw Failure.wrongProduct }
             let token = try await issueToken(for: user)
             try check(user)
-            entitlement.markVerificationPending(uid: user.uid, purchaseProductID: product.id)
+            let intent: SubscriptionPurchaseIntent
+            if let retry {
+                guard retry.uid == user.uid,
+                      entitlement.retryablePurchase(uid: user.uid, productID: product.id) == retry.intent else {
+                    throw Failure.earlierCheckRunning
+                }
+                intent = retry.intent
+                entitlement.markVerificationPending(uid: user.uid)
+            } else {
+                guard let started = entitlement.markVerificationPending(uid: user.uid, purchaseProductID: product.id) else {
+                    throw Failure.earlierCheckRunning
+                }
+                intent = started
+            }
             let result = try await product.purchase(options: [.appAccountToken(token)])
             try check(user) // Apple purchase sheet may outlive the signed-in account.
             switch result {
             case .success(let verification):
-                if try await synchronize(verification, user: user, token: token, entitlement: entitlement, definitivePurchase: true) {
+                // A direct, verified StoreKit result tied to a different account is a
+                // definite rejection of this explicit attempt, not an unresolved charge.
+                // Do not send its JWS, finish it, or infer the caller's entitlement locally.
+                if case .verified(let transaction) = verification,
+                   Self.productIDs.contains(transaction.productID), transaction.productType == .autoRenewable,
+                   SubscriptionTransactionOwnership.classify(transactionToken: transaction.appAccountToken, currentToken: token) == .foreign {
+                    _ = entitlement.completeDirectForeignPurchase(uid: user.uid, expected: intent,
+                        verifiedSupportedProduct: true, ownership: .foreign, keepVerifying: entitlementScanInFlight)
+                    await entitlement.refresh(uid: user.uid)
+                    try check(user)
+                    message = SubscriptionTransactionOwnership.foreignMessage
+                    return
+                }
+                // On a retry, a current account's older or different receipt may sync but
+                // cannot resolve the original ambiguous intent; matching date/product is required.
+                if try await synchronize(verification, user: user, token: token, entitlement: entitlement,
+                                         definitivePurchase: retry == nil), !entitlement.hasUnresolvedPurchase(for: user.uid) {
                     message = "購入情報をサーバーで確認しました。契約状態をご確認ください。"
                 } else {
                     message = "購入を確認中です。後で契約状態を再確認してください。"
                 }
-            case .pending: message = "購入の承認待ちです。"
+            case .pending:
+                entitlement.noteAwaitingApproval(uid: user.uid, expected: intent)
+                message = "購入の承認待ちです。Appleでの承認後に契約状態を再確認してください。"
             case .userCancelled:
-                entitlement.completeVerification(uid: user.uid)
+                // Cancelling the new sheet does not disprove an older purchase intent.
+                entitlement.completeVerification(uid: user.uid, definitivePurchaseResult: retry == nil,
+                                                 keepVerifying: entitlementScanInFlight)
                 await entitlement.refresh(uid: user.uid)
                 try check(user)
-                message = "購入をキャンセルしました。"
+                message = retry == nil ? "購入をキャンセルしました。" : "再試行をキャンセルしました。前の購入確認は継続しています。"
             @unknown default: throw Failure.unverified
             }
         } catch {
@@ -238,6 +285,29 @@ final class StoreKitSubscriptionService: ObservableObject {
         }
     }
 
+    /// Explicit recheck/restore can recover a matching current-account transaction even if
+    /// it is no longer a current entitlement (e.g. already expired in Sandbox).
+    /// A foreign, unbound, old or unverified result is never proof that the pending intent failed.
+    private func recoverPendingLatest(user: FirebaseAuth.User, token: UUID,
+                                      entitlement: SubscriptionEntitlementReader, revision: UUID? = nil) async throws {
+        guard let intent = entitlement.unresolvedPurchase(for: user.uid), Self.productIDs.contains(intent.productID) else { return }
+        let latest = try await SubscriptionDeadline.run(seconds: 12) {
+            await Transaction.latest(for: intent.productID)
+        }
+        if let revision, generation != revision { throw Failure.userChanged }
+        try check(user)
+        guard entitlement.unresolvedPurchase(for: user.uid) == intent, let latest else { return }
+        guard case .verified(let transaction) = latest else { throw Failure.unverified }
+        guard transaction.productID == intent.productID, transaction.productType == .autoRenewable,
+              entitlement.matchesUnresolvedPurchase(uid: user.uid, productID: transaction.productID,
+                                                    purchaseDate: transaction.purchaseDate) else { return }
+        guard SubscriptionTransactionOwnership.classify(transactionToken: transaction.appAccountToken, currentToken: token) == .current else { return }
+        // Only own, matching, signed information can reach the existing server verification/finish path.
+        guard try await synchronize(latest, user: user, token: token, entitlement: entitlement) else {
+            throw Failure.earlierCheckRunning
+        }
+    }
+
     func restore(entitlement: SubscriptionEntitlementReader) async {
         guard !isBusy else { return }
         let operationUID = Auth.auth().currentUser?.uid
@@ -256,14 +326,17 @@ final class StoreKitSubscriptionService: ObservableObject {
             }
             try check(user)
             let sawForeign = try await syncCurrentEntitlements(user: user, token: token, entitlement: entitlement)
+            try await recoverPendingLatest(user: user, token: token, entitlement: entitlement)
             // Only a completed scan clears the transient verifying flag. A
             // pending purchase intent is deliberately retained. Server read
             // is still required before the UI may display free or paid.
             entitlement.completeVerification(uid: user.uid, definitivePurchaseResult: false)
             await entitlement.refresh(uid: user.uid)
             try check(user)
-            message = sawForeign ? SubscriptionTransactionOwnership.foreignMessage :
-                "復元の確認を行いました。現在の契約状態をご確認ください。"
+            message = entitlement.hasUnresolvedPurchase(for: user.uid) ?
+                "前の購入確認を継続しています。購入時のApple Accountと雀レートアカウントをご確認ください。" :
+                (sawForeign ? SubscriptionTransactionOwnership.foreignMessage :
+                    "復元の確認を行いました。現在の契約状態をご確認ください。")
         } catch {
             if Auth.auth().currentUser?.uid == operationUID { message = error.localizedDescription }
         }
@@ -276,23 +349,27 @@ final class StoreKitSubscriptionService: ObservableObject {
         reconciliation?.cancel()
         reconciliation = nil
         guard let user = try? currentUser() else { return }
-        await reconcile(user: user, entitlement: entitlement, revision: generation)
+        await reconcile(user: user, entitlement: entitlement, revision: generation, recoverPendingHistory: true)
     }
 
     private func reconcile(user: FirebaseAuth.User, entitlement: SubscriptionEntitlementReader,
-                           revision: UUID) async {
+                           revision: UUID, recoverPendingHistory: Bool = false) async {
         entitlement.markVerificationPending(uid: user.uid)
         do {
             let token = try await issueToken(for: user)
             guard generation == revision else { return }
             let sawForeign = try await syncCurrentEntitlements(user: user, token: token, entitlement: entitlement, generation: revision)
             guard generation == revision else { return }
+            if recoverPendingHistory {
+                try await recoverPendingLatest(user: user, token: token, entitlement: entitlement, revision: revision)
+                guard generation == revision else { return }
+            }
             try check(user)
             entitlement.completeVerification(uid: user.uid, definitivePurchaseResult: false)
             await entitlement.refresh(uid: user.uid)
             if generation == revision && !Task.isCancelled {
                 message = entitlement.hasUnresolvedPurchase(for: user.uid) ?
-                    "購入の確認を継続しています。後で再確認してください。" :
+                    "前の購入確認を継続しています。購入時のApple Accountと雀レートアカウントをご確認ください。" :
                     (sawForeign ? SubscriptionTransactionOwnership.foreignMessage : nil)
             }
         } catch {

@@ -70,8 +70,13 @@ struct MenuView: View {
             }
 
             Section {
+                NavigationLink {
+                    AdvertisingInformationView()
+                } label: {
+                    Label("広告について", systemImage: "info.circle")
+                }
                 Link(destination: ContentSafety.supportURL) {
-                    Label("お問い合わせ・不適切な内容の通報", systemImage: "flag")
+                    Label("お問い合わせ・通報（広告を含む）", systemImage: "flag")
                 }
                 let count = LocalMemberBlockList.members(in: blockData, owner: auth.user?.uid).count
                 if count > 0 {
@@ -136,8 +141,39 @@ struct MenuView: View {
     }
 }
 
+/// 広告の選択に使われる情報を、外部サイトに移動せず確認できる画面。
+/// 実際の個別広告の選択理由は、SDKから提供される広告内の情報を案内する。
+private struct AdvertisingInformationView: View {
+    @EnvironmentObject private var admob: AdmobController
+
+    var body: some View {
+        List {
+            Section("広告の選択に使われる情報") {
+                Text("雀レートではGoogle AdMobが広告を配信します。広告の選択には、アプリの内容やIPアドレスから推定されるおおよその地域などが使われる場合があります。")
+                Text("トラッキングを許可し、適用される同意条件を満たす場合は、広告識別子や過去のウェブサイト・アプリの利用履歴、興味・関心などが広告の選択に使われる場合があります。")
+                Text("広告の表示・操作履歴、端末識別子、アプリの起動や動作状況、診断情報などは、広告の配信・計測・不正防止にも使われる場合があります。雀レートの記録名、参加者名、対局結果、招待コードを広告リクエストに指定することはありません。")
+            }
+            Section("この端末の設定") {
+                if admob.allowPersonalizedAds {
+                    Text("トラッキング：許可あり。広告の個別最適化には、適用されるその他の同意条件も使用されます。")
+                } else {
+                    Text("トラッキング：許可なし。雀レートは非パーソナライズ広告を要求します。")
+                }
+                Text("トラッキングの許可はiOSの設定で変更できます。同意設定が必要な地域では、記録画面に広告のプライバシー設定が表示されます。")
+                Text("個別の広告では、広告内に表示される情報アイコンやAdChoicesから選択理由や設定を確認できる場合があります。")
+            }
+            Section("不適切な広告") {
+                Text("広告の内容と表示日時を、メニューの「お問い合わせ・通報（広告を含む）」からお知らせください。")
+            }
+        }
+        .navigationTitle("広告について")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 #Preview {
     NavigationStack {
         MenuView(isOpen: .constant(true))
     }
+    .environmentObject(AdmobController())
 }

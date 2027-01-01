@@ -79,6 +79,7 @@ struct RootView: View {
             .onChange(of: adSnapshot, initial: true) { _, _ in updateAdPlacements() }
             .onChange(of: path.count) { old, new in
                 if old == 0 && new > 0 {
+                    additionalAds.cancelPendingFullscreenOnInteraction()
                     if verifiedFree { additionalAds.beginRecordVisit() }
                     else { additionalAds.cancelRecordVisit() }
                 } else if old > 0 && new == 0 && currentlyEligible {
@@ -162,6 +163,7 @@ struct RootView: View {
                 }
             }
             .environment(\.openAppMenu, auth.user != nil && auth.sessionState == .ready ? {
+                additionalAds.cancelPendingFullscreenOnInteraction()
                 isMenuOpen = true
             } : nil)
             .sheet(isPresented: $isMenuOpen) {
